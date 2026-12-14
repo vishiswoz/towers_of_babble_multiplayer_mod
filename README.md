@@ -1,19 +1,23 @@
 # Shared Kingdom 0.4.0
 
-[Download Shared Kingdom 0.4.0 for Windows](https://github.com/vishiswoz/towers_of_babble_multiplayer_mod/raw/main/dist/SharedKingdom-0.4.0.zip)
+LAN co-op for 2–4 players in Towers of Babble. Every player needs the same mod version.
 
-A LAN co-op prototype for 2–4 players. The host picks one word. Everyone loads that word in the regular game scene with a private rack, personal inventory and independent camera. The host runs one combat simulation and resolves simultaneous actions. Guests place their own builds without an approval step.
+## Install on Windows (Steam)
+
+1. Close the game. In your Steam Library, right-click **Towers of Babble** → **Manage** → **Browse local files**.
+2. Extract [BepInEx 5 for Windows x64](https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x64_5.4.23.6.zip) into the folder containing `TowersOfBabble.exe`. Skip this step if BepInEx 5 is already installed.
+3. Extract [Shared Kingdom 0.4.0](https://github.com/vishiswoz/towers_of_babble_multiplayer_mod/raw/main/dist/SharedKingdom-0.4.0.zip) into that same folder. Merge the `BepInEx` folders and replace the old mod DLL if prompted.
+4. Launch the game through Steam. Click **Multiplayer** below the Librarian Card.
+
+## How to play
 
 **Before playtesting** The host still uses the normal save and online submission paths. Guest actions can affect host discoveries. The guest does not earn the completed word in solo yet. Avoid finishing scored runs while testing. Use matching game builds on a trusted private LAN.
 
-## Install and play
-
-1. Everyone needs the same Windows game build, [BepInEx 5 x64 for Unity Mono](https://github.com/BepInEx/BepInEx/releases) and this version of Shared Kingdom. With the game closed, extract the plugin ZIP into the folder containing TowersOfBabble.exe. Replace the previous BepInEx/plugins/SharedKingdom/SharedKingdom.dll. Earlier plugin versions cannot join.
-2. From the Librarian Card screen click **Multiplayer**. One player chooses **Host on LAN**. Share the host's LAN IPv4 address and six-digit room code privately. Networking uses TCP 28741 on all IPv4 interfaces without encryption. Do not forward this port to the internet.
-3. Guests click **Join as guest**. Wait for everyone to join. The host hides the panel and selects a normal level such as CASTLE. Guests enter automatically. F8 toggles the room panel. The starting roster locks for the run. Rejoining requires returning to the lobby.
-4. Spell a word with the normal rack and submit it. Once accepted, place it with your cursor as in solo. Rejected placements leave the item available in your inventory. The owner can set targeting, move or delete their own structures where the base game allows. Teammates can attach modifiers to each other's buildings.
-5. Guests use the usual wave start control to vote ready. The host starts the wave after everyone is ready. F8 also shows votes. If the host tried early, click start again when ready. The host chooses shared purchases. Only the host selects the starting loadout. Guest inventories start empty.
-6. Return to the menu between sessions. Leave using the F8 room panel. Removing the plugin DLL while the game is closed uninstalls the mod.
+1. From the Librarian Card screen click **Multiplayer**. One player chooses **Host on LAN**. Share the host's LAN IPv4 address and six-digit room code privately. Networking uses TCP 28741 on all IPv4 interfaces without encryption. Do not forward this port to the internet.
+2. Guests click **Join as guest**. Wait for everyone to join. The host hides the panel and selects a normal level such as CASTLE. Guests enter automatically. F8 toggles the room panel. The starting roster locks for the run. Rejoining requires returning to the lobby.
+3. Spell a word with the normal rack and submit it. Once accepted, place it with your cursor as in solo. Rejected placements leave the item available in your inventory. The owner can set targeting, move or delete their own structures where the base game allows. Teammates can attach modifiers to each other's buildings.
+4. Guests use the usual wave start control to vote ready. The host starts the wave after everyone is ready. F8 also shows votes. If the host tried early, click start again when ready. The host chooses shared purchases. Only the host selects the starting loadout. Guest inventories start empty.
+5. Return to the menu between sessions. Leave using the F8 room panel. Removing the plugin DLL while the game is closed uninstalls the mod.
 
 ## Balance
 
