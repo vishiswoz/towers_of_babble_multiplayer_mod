@@ -72,16 +72,23 @@ public sealed partial class Plugin
     string DraftSummary()
     {
         var options=new List<string>();
+        string title="";
         if(Relics.DraftOpen)
+        {
+            title="Relic";
             options.AddRange(Relics.Offer.Where(d=>d!=null).Select(d=>d.name));
+            if(Relics.CanRerollOffer) options.Add("Reroll");
+        }
         else if(game.LetterDraftOpen)
         {
+            title="Crystal";
             for(int i=0;i<game.LetterDraftCount;i++)
                 if(game.TryGetLetterDraftSlot(i,out var slot))
                     options.Add($"{slot.Letter} {slot.StatName} {slot.StatValue}".Trim());
         }
         else if(Read<bool>(game,"_cardOpen"))
         {
+            title="Ore";
             var types=Read<Array>(game,"_cardType");
             var values=Read<float[]>(game,"_cardValue");
             for(int i=0;i<Read<int>(game,"_cardCount");i++)
@@ -89,17 +96,32 @@ public sealed partial class Plugin
                 object type=types.GetValue(i);
                 options.Add(Call(game,"BuffTitle",type)+" "+Call(game,"BuffAmountText",type,values[i]));
             }
+            if(options.Count==1 && !Read<bool[]>(game,"_cardRerolled")[0]) options.Add("Reroll");
         }
         else if(game.QuestCardsOpen)
         {
+            title="Quest bonus";
             for(int i=0;i<Read<Array>(game,"_qcValue").Length;i++)
                 if(game.TryGetQuestCardSlot(i,out var slot))
                     options.Add($"{slot.StatName} {slot.StatValue}");
         }
-        else if(game.QuestChoiceOpen) options.Add("Quest reward");
+        else if(game.QuestChoiceOpen)
+        {
+            title="Quest reward";
+            options.Add("Global bonus");
+            if(game.QuestSlotUpgradeAvailable) options.Add("Extra modifier slot");
+        }
         else if(Read<object>(game,"_questClaim")!=null) options.Add("Bonus modifier slot");
         else if(game.ChoiceModalOpen) options.Add("Team upgrade");
-        else if(SticksAndStones.Meta.EscapeMenu.Open) return "Host paused";
+        else if(SticksAndStones.Meta.EscapeMenu.Open)
+        {
+            lan.Room.Team.Draft("",Array.Empty<string>());
+            return "Host paused";
+        }
+        if(options.Count==0 && waves.InPrep)
+            lan.Room.Team.Draft(TeamPlay.Purchase,purchaseOptions,resetVote);
+        else lan.Room.Team.Draft(title,title==""?Array.Empty<string>():options.ToArray(),resetVote);
+        resetVote=false;
         return options.Count==0 ? "" : "Host choosing    "+string.Join("   /   ",options);
     }
 

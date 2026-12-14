@@ -171,6 +171,16 @@ internal sealed class Lan : IDisposable
 
     public void ConfirmSave(RunAwards a)=>Send($"saved|{a.Run}|{a.Points}");
 
+    public string Pointer { get; set; }=".";
+
+    public void Vote(int option)
+    {
+        if(!Connected || Room.Team==null) return;
+        string message=$"vote|{Room.Team.Run}|{Room.Team.Ballot}|{option}";
+        if(Hosting) Room.Command(1,message);
+        else Send(message);
+    }
+
     public void Command(string action)
     {
         if(!Connected) return;
@@ -201,7 +211,7 @@ internal sealed class Lan : IDisposable
         var peer=peers[0];
         if(!hello && peer.Link.Ready)
         {
-            peer.Link.Send("SK6|"+code+"|"+secret+"|"+(Me==0?"":Room.Session));
+            peer.Link.Send("SK7|"+code+"|"+secret+"|"+(Me==0?"":Room.Session));
             hello=true;
         }
         peer.Receive(line=>
@@ -211,13 +221,13 @@ internal sealed class Lan : IDisposable
             Reconnecting=false;
             peer.Id=Me=id;
         });
-        if(hello && Connected) peer.Link.Send(".");
+        if(hello && Connected) peer.Link.Send(Pointer);
     }
 
     int Admit(Peer peer,string line)
     {
         var f=line.Split('|');
-        if(f.Length!=4 || f[0]!="SK6" || f[1]!=code || !Guid.TryParseExact(f[2],"N",out _) ||
+        if(f.Length!=4 || f[0]!="SK7" || f[1]!=code || !Guid.TryParseExact(f[2],"N",out _) ||
             (f[3]!="" && f[3]!=Room.Session)) return 0;
         // Steam identifies the connection. Never trust a Steam ID in a packet.
         if(Steam && peer.Link.Account==0) return 0;

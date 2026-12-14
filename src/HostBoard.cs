@@ -111,6 +111,7 @@ public sealed partial class Plugin
         var fields = new[]{"_pending","_ghost","_moving","_selected","_grabCandidate"};
         var saved = fields.Select(f=>Read<object>(game,f)).ToArray();
         remoteAction = true;
+        actingPlayer=id;
         inventory.Clear();
         inventory.AddRange(bag);
         try
@@ -135,6 +136,7 @@ public sealed partial class Plugin
         finally
         {
             remoteAction = false;
+            actingPlayer=1;
             bag.Clear();
             bag.AddRange(inventory);
             inventory.Clear();

@@ -7,7 +7,7 @@ namespace SharedKingdom;
 
 internal static class SteamInvite
 {
-    public const string Prefix="+sharedkingdom6 ";
+    public const string Prefix="+sharedkingdom7 ";
     public static string Format(ulong host,string key)=>Prefix+host+"."+key;
 
     public static bool Parse(string text,out ulong host,out string key)

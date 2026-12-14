@@ -23,9 +23,9 @@ string key=Guid.NewGuid().ToString("N");
 Check(SteamInvite.Parse("game.exe "+SteamInvite.Format(76561198000000001,key),out ulong account,out string token) &&
     account==76561198000000001 && token==key, "Steam cold launch and invite address");
 Check(SteamInvite.Parse("game.exe \""+SteamInvite.Format(76561198000000001,key)+"\"",out _,out _),"quoted Steam startup argument");
-Check(!SteamInvite.Parse("+sharedkingdom5 12."+key,out _,out _) &&
-    !SteamInvite.Parse("+sharedkingdom6 12.bad",out _,out _) &&
-    !SteamInvite.Parse("+sharedkingdom6 0."+key,out _,out _),"old and invalid invites ignored");
+Check(!SteamInvite.Parse("+sharedkingdom6 12."+key,out _,out _) &&
+    !SteamInvite.Parse("+sharedkingdom7 12.bad",out _,out _) &&
+    !SteamInvite.Parse("+sharedkingdom7 0."+key,out _,out _),"old and invalid invites ignored");
 var wire=new SteamWire(true);
 var random=new byte[520000];
 new Random(42).NextBytes(random);
@@ -97,6 +97,45 @@ Check(Rejected("345678") && r.Seats.Count == 4, "fifth player refused");
 r.SetRack(3,"FORT");
 r.SetRack(4,"DOCTOR");
 Pump(a,b,c);
+r.Team=new TeamPlay(7,"FORT",r.Seats.Keys);
+r.DescribePreview=(id,key,moving,p)=>{if(id==2 && key==10 && !moving){p.Preview="fort";p.Size=2;}};
+r.Team.Draft(TeamPlay.Purchase,new[]{"Rack","Harvest"});
+a.Pointer="point|7|420|101|10|0";
+b.Pointer="point|7|314|150|10|0";
+Pump(a,b,c);
+Check(c.Room.Team.Pointers[2].Preview=="fort" && c.Room.Team.Pointers[2].Size==2 &&
+    c.Room.Team.Pointers[3].Preview=="","preview restricted to sender inventory");
+Check(c.Room.Team.Pointers[2].X==420 && c.Room.Team.Pointers[2].Y==101,"cell-relative teammate pointers reach peers");
+int rev=r.Seats[2].Revision;
+a.Vote(1); b.Vote(2); host.Vote(2); c.Vote(1);
+Pump(a,b,c);
+Check(r.Team.Votes.Count==4 && a.Room.Team.Votes.Count==4 && b.Room.Team.Votes[2]==1,"shared advisory purchase votes");
+a.Vote(2);b.Vote(0);
+Pump(a,b,c);
+Check(r.Team.Votes.Count==3 && r.Team.Votes[2]==2 && !r.Team.Votes.ContainsKey(3) &&
+    r.Seats[2].Revision==rev && r.Seats[2].Pending=="","change or withdraw without altering actions");
+int previousBallot=r.Team.Ballot;
+r.Team.Draft("Crystal",new[]{"Damage","Armor"});
+r.Command(2,$"vote|7|{previousBallot}|1");
+r.Command(3,$"vote|7|{r.Team.Ballot}|5");
+r.Command(4,$"vote|6|{r.Team.Ballot}|1");
+Pump(a,b,c);
+Check(r.Team.Votes.Count==0 && r.Team.Pointers.Count==0,"old, out-of-range and wrong-run votes rejected during draft");
+a.Vote(1);Pump(a,b,c);
+r.Team.Draft("Crystal",new[]{"Damage","Armor"},true);
+Check(r.Team.Votes.Count==0,"reroll clears vote even when labels match");
+a.Pointer="point|7|-1|9|10|0"; b.Pointer="point|7";
+r.Team.Draft("",Array.Empty<string>());
+Pump(a,b,c);
+Check(r.Team.Pointers.Count==0,"out of bounds and hidden cursor removed");
+a.Pointer=b.Pointer=".";
+r.Team.Stats[2].Spell("axe");r.Team.Stats[2].Spell("castle");r.Team.Stats[2].Damage=73;
+r.Team.Finished=true;
+r.Team.Score=16;
+var end=TeamPlay.Decode(r.Team.Encode());
+Check(end.Finished && !end.Won && end.Stats[2].Longest=="CASTLE" && end.Stats[2].Words==2 &&
+    end.Stats[2].Damage==73 && end.Score==16,"defeat stats preserve personal contributions");
+r.Team=null;
 var old = a.Room.Seats[2].Revision;
 a.Command("AXE");
 a.Command("AXE");
@@ -156,7 +195,7 @@ foreach(var peer in new[]{a,b,c})
 Check(BuildAction.Parse("@T,-20,2,0,0",out var target) && target.X==2 &&
     !BuildAction.Parse("@T,-20,3,0,0",out _) && !BuildAction.Parse("@T,-20,1,0,9",out _),"bounded tower targeting");
 bool incompatible=false;
-try { new Room().Read(r.Snapshot(2).Replace("SK6|","SK5|")); } catch(FormatException) { incompatible=true; }
+try { new Room().Read(r.Snapshot(2).Replace("SK7|","SK6|")); } catch(FormatException) { incompatible=true; }
 Check(incompatible,"previous protocol rejected");
 bool truncated=false;
 var packet=Convert.FromBase64String(r.Seats[2].Frame);

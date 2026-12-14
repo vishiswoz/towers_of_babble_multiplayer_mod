@@ -6,5 +6,6 @@ dist/*
 !dist/SharedKingdom-0.4.0.zip
 !dist/SharedKingdom-0.5.0.zip
 !dist/SharedKingdom-0.6.0.zip
+!dist/SharedKingdom-0.7.0.zip
 __pycache__/
 *.pdb

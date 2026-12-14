@@ -2,13 +2,13 @@
   <PropertyGroup>
     <TargetFramework>net472</TargetFramework>
     <LangVersion>latest</LangVersion>
-    <Version>0.6.0</Version>
+    <Version>0.7.0</Version>
     <GameDir Condition="'$(GameDir)'==''">E:\SteamLibrary\steamapps\common\Towers of Babble</GameDir>
     <Managed>$(GameDir)\TowersOfBabble_Data\Managed</Managed>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="Assembly-CSharp;com.rlabrecque.steamworks.net;UnityEngine;UnityEngine.CoreModule;UnityEngine.IMGUIModule;UnityEngine.InputLegacyModule;UnityEngine.UIModule;UnityEngine.TextRenderingModule;netstandard">
+    <Reference Include="Assembly-CSharp;Unity.InputSystem;com.rlabrecque.steamworks.net;UnityEngine;UnityEngine.CoreModule;UnityEngine.ScreenCaptureModule;UnityEngine.IMGUIModule;UnityEngine.InputLegacyModule;UnityEngine.UIModule;UnityEngine.TextRenderingModule;netstandard">
       <HintPath>$(Managed)\%(Identity).dll</HintPath>
       <Private>false</Private>
     </Reference>

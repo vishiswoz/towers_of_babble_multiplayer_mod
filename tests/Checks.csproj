@@ -3,5 +3,5 @@
     <TargetFramework>net9.0</TargetFramework>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
-  <ItemGroup><Compile Include="../src/Board.cs;../src/Room.cs;../src/RunAwards.cs;../src/Lan.cs;../src/SteamWire.cs;../src/TeamPrices.cs;../src/WaveSize.cs;../src/GuestRack.cs"/></ItemGroup>
+  <ItemGroup><Compile Include="../src/Board.cs;../src/Room.cs;../src/TeamPlay.cs;../src/RunAwards.cs;../src/Lan.cs;../src/SteamWire.cs;../src/TeamPrices.cs;../src/WaveSize.cs;../src/GuestRack.cs"/></ItemGroup>
 </Project>

@@ -13,7 +13,7 @@ using UnityEngine;
 
 namespace SharedKingdom;
 
-[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.6.0")]
+[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.7.0")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     static Plugin instance;
@@ -58,6 +58,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         instance = this;
         PatchCoop();
         PatchProgress();
+        PatchTeamPlay();
         patches.Patch(AccessTools.Method(typeof(VoidScreenUI), "Start"),
             postfix: new HarmonyMethod(typeof(Plugin), nameof(LocateCard)));
         patches.Patch(AccessTools.Method(typeof(WaveManager), "StartWave"),
@@ -161,6 +162,8 @@ public sealed partial class Plugin : BaseUnityPlugin
             if (game && waves) lan.Room.Reset();
         }
         lan.Room.Outcome = waves && waves.GameOver ? (waves.Won ? "Victory on " : "Defeat on ") + LevelContext.SeedWord : "";
+        if(game && waves && lan.Room.Team?.Run==run && hands.Count>0)
+            UpdateResults(lan.Room.Team);
         if (!game || !waves || !game.RackReady || waves.GameOver)
         {
             lan.Room.Observe("", 0, false, "");
@@ -184,6 +187,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             if(lan==null) return;
             if (lan.Hosting) Observe(true);
             else lan.Room.OnAwards = ReceiveAwards;
+            SamplePointer();
             lan.Tick();
             if(lan.Reconnecting) return;
             if(lan.Rejoins!=observedRejoins)
@@ -214,6 +218,8 @@ public sealed partial class Plugin : BaseUnityPlugin
         lan?.Dispose();
         lan = null;
         receipt = null;
+        dismissedResults=0;
+        cursorMotion.Clear();
         observedRejoins=0;
         friends=false;
         inviteKey=null;
@@ -251,7 +257,12 @@ public sealed partial class Plugin : BaseUnityPlugin
         var previous = GUI.matrix;
         float scale = Mathf.Clamp(Mathf.Min(Screen.width / 1920f, Screen.height / 1080f), 0.85f, 2f);
         GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1));
-        try { DrawMenu(Screen.width / scale, Screen.height / scale); }
+        try
+        {
+            float w=Screen.width/scale,h=Screen.height/scale;
+            DrawTeam(w,h,scale);
+            DrawMenu(w,h);
+        }
         finally { GUI.matrix = previous; }
     }
 
@@ -266,7 +277,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             }
             if (LevelContext.InLevel)
             {
-                if (Guest && !string.IsNullOrEmpty(lastFrame?.Choice))
+                if (Guest && !string.IsNullOrEmpty(lastFrame?.Choice) && lan.Room.Team?.Choices.Length==0)
                     GUI.Box(new Rect((width - 600) / 2, 82, 600, 32), lastFrame.Choice);
                 if (Time.unscaledTime < noticeUntil) GUI.Box(new Rect((width - 410) / 2, 42, 410, 32), notice);
                 return;
@@ -385,6 +396,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             foreach (var pair in room.Seats.OrderBy(k => k.Key))
             {
                 var seat=pair.Value;
+                GUI.contentColor=PlayerColor(pair.Key);
                 if(!seat.Connected)
                 {
                     GUILayout.Label("P"+pair.Key+"   Disconnected · seat reserved");
@@ -397,6 +409,7 @@ public sealed partial class Plugin : BaseUnityPlugin
                 }
                 else GUILayout.Label("P" + pair.Key + (pair.Value.Ready ? "   Ready   " : "   —   ") + pair.Value.LastWord);
             }
+            GUI.contentColor=Color.white;
             if (!room.Prep) return;
             if (mine.Feedback != "") GUILayout.Label(mine.Feedback);
             bool ready = room.Seats[lan.Me].Ready;

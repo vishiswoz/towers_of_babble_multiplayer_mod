@@ -41,6 +41,8 @@ internal sealed class Room
     public string Outcome = "";
     public Board State;
     public RunAwards Awards;
+    public TeamPlay Team;
+    public Action<int,int,bool,MapPointer> DescribePreview { get; set; }
     public Action<RunAwards> OnAwards;
     public bool Unanimous => Prep && Seats.Count >= 2 && Seats.Values.All(s => !s.Connected || (s.Ready && s.Pending == ""));
     int serial;
@@ -70,6 +72,7 @@ internal sealed class Room
     public void Leave(int id)
     {
         if(id<=1 || !Seats.TryGetValue(id,out var seat)) return;
+        Team?.Remove(id);
         if(!Locked) Seats.Remove(id);
         else seat.Connected=false;
         Reset();
@@ -133,6 +136,11 @@ internal sealed class Room
             return;
         }
         var p = message.Split('|');
+        if(p[0]=="point" || p[0]=="vote")
+        {
+            if(Level!="") Team?.Message(id,p,Prep,DescribePreview);
+            return;
+        }
         if (!Prep || p.Length != 2 || !Seats.TryGetValue(id, out var s) ||
             p[0] != s.Revision.ToString() || s.Pending != "") return;
         if (p[1] == "+") s.Ready = true;
@@ -167,17 +175,18 @@ internal sealed class Room
     public string Snapshot(int id)
     {
         var mine = Seats[id];
-        return string.Join("|", "SK6", id, mine.Revision, Level, Wave, Prep ? 1 : 0, mine.Rack,
+        return string.Join("|", "SK7", id, mine.Revision, Level, Wave, Prep ? 1 : 0, mine.Rack,
             string.Join(",", Seats.Select(k => k.Key + (!k.Value.Connected ? "~" : k.Value.Ready ? "+" : "-") + k.Value.LastWord)),
-            mine.Pending, mine.Feedback, Resources, Level == "" ? "" : mine.Frame, Outcome, Awards?.Encode() ?? "", Session);
+            mine.Pending, mine.Feedback, Resources, Level == "" ? "" : mine.Frame, Outcome, Awards?.Encode() ?? "", Session, Team?.Encode() ?? "");
     }
 
     public int Read(string line)
     {
         var p = line.Split('|');
-        if (p.Length != 15 || p[0] != "SK6") throw new FormatException("Incompatible room");
+        if (p.Length != 16 || p[0] != "SK7") throw new FormatException("Incompatible room");
         if(!Guid.TryParseExact(p[14],"N",out _)) throw new FormatException("Invalid session");
         Session=p[14];
+        Team=p[15]=="" ? null : TeamPlay.Decode(p[15]);
         State = p[11].Length == 0 ? null : Board.Decode(p[11]);
         int id = int.Parse(p[1]);
         Level = p[3];
