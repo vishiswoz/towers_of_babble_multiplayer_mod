@@ -1,0 +1,229 @@
+using System;
+using System.Net;
+using System.Threading;
+using System.Linq;
+using SharedKingdom;
+
+void Check(bool condition, string description)
+{
+    if (!condition) throw new Exception(description);
+    Console.WriteLine("PASS " + description);
+}
+foreach (int players in Enumerable.Range(1, Room.MaxPlayers))
+{
+    var prices = new TeamPrices(players);
+    Check(prices.Price(50) == players * 50 && prices.Price(20) == players * 20 &&
+          prices.Price(8) == players * 8 && prices.Price(0) == 0 && prices.Price(-1) == -1,
+          $"one {players}x multiplier on paid costs only");
+    Check(prices.Price(50) - players * 10 == players * (50 - 10),
+          $"one full clear each preserves solo wood purchasing power for {players}");
+}
+Check(new TeamPrices(4).Price(int.MaxValue) == int.MaxValue, "cost cannot wrap negative");
+using var host = new Lan();
+host.Host("345678", IPAddress.Loopback);
+var r = host.Room;
+r.Observe("FORT", 1, true, "DOCTOR");
+host.Command("+");
+Check(!r.Unanimous, "solo cannot start");
+using var a = new Lan();
+using var b = new Lan();
+using var c = new Lan();
+void Pump(params Lan[] guests)
+{
+    for (int i = 0; i < 20; i++)
+    {
+        host.Tick();
+        foreach (var client in guests) client.Tick();
+        Thread.Sleep(5);
+    }
+}
+bool Rejected(string pin)
+{
+    using var extra = new Lan();
+    extra.Join("127.0.0.1", pin);
+    try { Pump(extra); }
+    catch (Exception) { return extra.Me == 0; }
+    return false;
+}
+Check(Rejected("000000") && r.Seats.Count == 1, "wrong code");
+a.Join("127.0.0.1", "345678");
+Pump(a);
+r.SetRack(2,"AXEAXE");
+r.Resources="Wood 10    Ore 10    Crystal 5";
+Pump(a);
+Check(a.Room.Resources == r.Resources, "host resource totals reach guest");
+Check(a.Me == 2 && a.Room.Seats[2].Rack == "AXEAXE" && a.Room.Level == "FORT", "guest receives personal rack");
+Check(!r.Snapshot(2).Contains("DOCTOR") && !r.Snapshot(1).Contains("AXEAXE"), "private racks");
+a.Command("DOCTOR");
+a.Command("AAA");
+Pump(a);
+Check(r.Seats[2].Pending == "", "host letters and overdraw rejected");
+a.Command("AXE");
+Pump(a);
+Check(r.Seats[2].Pending == "AXE", "valid word queued");
+r.Resolve(2, _ => false);
+Pump(a);
+Check(a.Room.Seats[2].Rack == "AXEAXE" && a.Room.Seats[2].Feedback.Contains("rejected"), "rejection preserves rack");
+a.Command("+");
+host.Command("+");
+Pump(a);
+Check(r.Unanimous && a.Room.Unanimous, "two players ready");
+b.Join("127.0.0.1", "345678");
+Pump(a,b);
+Check(!r.Unanimous && r.Seats.Count == 3, "third player resets votes");
+c.Join("127.0.0.1", "345678");
+Pump(a,b,c);
+Check(Rejected("345678") && r.Seats.Count == 4, "fifth player refused");
+r.SetRack(3,"FORT");
+r.SetRack(4,"DOCTOR");
+Pump(a,b,c);
+var old = a.Room.Seats[2].Revision;
+a.Command("AXE");
+a.Command("AXE");
+b.Command("FORT");
+c.Command("DOCTOR");
+Pump(a,b,c);
+Check(r.Seats[2].Pending=="AXE" && r.Seats[3].Pending=="FORT" && r.Seats[4].Pending=="DOCTOR", "parallel submissions");
+r.Observe("FORT",1,true,"DOCT");
+Check(r.Seats[3].Pending=="FORT", "host staging leaves guest queue intact");
+int calls = 0;
+for(int id=2; id<=4; id++)
+{
+    r.Resolve(id,w => {calls++;return true;});
+    r.SetRack(id,id==2 ? "AXE":"");
+    r.Resolve(id,w => {calls++;return true;});
+}
+r.Command(2,old+"|AXE");
+Pump(a,b,c);
+Check(calls==3 && r.Seats[2].Pending=="" && r.Seats[1].Rack=="DOCT", "consume once even with duplicate letters and replay");
+Check(a.Room.Seats[2].Rack=="AXE" && b.Room.Seats[3].Rack=="" && c.Room.Seats[4].LastWord=="DOCTOR","rack updates are independent");
+foreach (var player in new[]{host,a,b,c}) player.Command("+");
+Pump(a,b,c);
+Check(r.Unanimous && c.Room.Unanimous, "four players ready");
+int before = r.Seats[2].Revision;
+r.SetRack(2,"AXEX");
+r.Command(2,before+"|AXE");
+Check(!r.Unanimous && r.Seats[2].Pending == "" && r.Seats[3].Ready, "stale proposal rejected after rack upgrade");
+// A complete native board update exceeds the previous 1 KiB line limit.
+var board=new Board { Run=7, Players=4, Wave=2, RackCapacity=10, Wood=50, Ore=25, Crystal=12 };
+board.Deposits[5]=42;
+board.Letters['A']=("damage",1.25f,2);
+var tower = new Structure { Id=-20, Owner=2, Item=new ItemState {Id=1,Word="fort"}, X=9,Y=15,Size=2,Health=30,Max=42 };
+tower.Mods.Add(new ItemState { Id=9, Word="strong", Mastered=true, Semantic=true, HasSnapshot=true });
+tower.Mods[0].Entries.Add(('S',"slow",.3f));
+tower.Mods[0].Specials["slow"]=.3f;
+tower.Specials["slow"]=.5f;
+tower.Effects=new byte[]{2,4,6,8};
+board.Choice="Host choosing    Damage / Harvest";
+board.Team=new byte[]{7,8,9};
+board.Buildings.Add(tower);
+for(int i=0;i<250;i++) board.Enemies.Add(new Mob { Id=i+1, Kind=2, X=i*0.02f, Y=3,Health=8,Max=10,Effects=new byte[160] });
+r.Seats[2].Frame=board.Encode(new[]{new ItemState {Id=10,Word="axe"}});
+r.Seats[3].Frame=board.Encode(new[]{new ItemState {Id=11,Word="doctor"}});
+r.Seats[4].Frame=board.Encode(Array.Empty<ItemState>());
+Pump(a,b,c);
+foreach(var peer in new[]{a,b,c})
+{
+    var view=peer.Room.State;
+    var t=view.Buildings.Single();
+    var mod=t.Mods.Single();
+    Check(view.Choice==board.Choice && view.Team.SequenceEqual(board.Team) &&
+        t.Effects.SequenceEqual(tower.Effects) && t.Specials["slow"]==.5f &&
+        view.Enemies.Last().Effects.Length==160, $"P{peer.Me} receives team, tower and enemy effects");
+    Check(mod.Semantic && mod.Mastered && mod.HasSnapshot && mod.Entries.Single()==('S',"slow",.3f) &&
+        mod.Specials["slow"]==.3f,$"P{peer.Me} receives original letter effects and semantic link");
+}
+Check(BuildAction.Parse("@T,-20,2,0,0",out var target) && target.X==2 &&
+    !BuildAction.Parse("@T,-20,3,0,0",out _) && !BuildAction.Parse("@T,-20,1,0,9",out _),"bounded tower targeting");
+bool incompatible=false;
+try { new Room().Read(r.Snapshot(2).Replace("SK4|","SK3|")); } catch(FormatException) { incompatible=true; }
+Check(incompatible,"previous protocol rejected");
+bool truncated=false;
+var packet=Convert.FromBase64String(r.Seats[2].Frame);
+try { Board.Decode(Convert.ToBase64String(packet,0,packet.Length-1)); } catch(System.IO.EndOfStreamException) { truncated=true; }
+Check(truncated,"truncated status block rejected");
+var replica=a.Room.State;
+Check(replica.Enemies.Count==250 && replica.Enemies[249].Y==3 && replica.Deposits[5]==42, "large combat snapshots over TCP");
+Check(replica.Hand.Single().Word=="axe" && b.Room.State.Hand.Single().Word=="doctor", "native inventories are private");
+Check(replica.Buildings.Single().Mods.Single().Word=="strong" && b.Room.State.Buildings.Single().Owner==2 &&
+      replica.Letters['A'].tier==2 && replica.Wood==50, "shared board, ownership, modifiers and buffs");
+Check(!BuildAction.Parse("@P,2,-1,4,0",out _) && !BuildAction.Parse("@P,2,1000000,0,0",out _) &&
+      !BuildAction.Parse("@X,2,1,1,0",out _), "invalid placement payloads rejected");
+var place = new BuildAction('P',10,8,6);
+int prior=r.Seats[2].Revision;
+a.Command(place.ToString());
+b.Command(new BuildAction('P',11,8,6).ToString());
+Pump(a,b,c);
+var occupied = new System.Collections.Generic.HashSet<(int,int)>();
+var bags = new System.Collections.Generic.Dictionary<int,int>{{2,10},{3,11}};
+bool Reserve(int player,string cmd)
+{
+    if(!BuildAction.Parse(cmd,out var action) || !bags.TryGetValue(player,out var held) ||
+       held!=action.Id || !occupied.Add((action.X,action.Y))) return false;
+    return bags.Remove(player);
+}
+r.Resolve(2,cmd=>Reserve(2,cmd));
+r.Resolve(3,cmd=>Reserve(3,cmd));
+r.Command(2,prior+"|"+place);
+Check(occupied.Count==1 && bags.ContainsKey(3) && !bags.ContainsKey(2) && r.Seats[2].Pending=="", "conflicting requests and replay with simulated placement");
+Check(BuildAction.Parse(new BuildAction('P',11,9,15,-20).ToString(),out var attach) && attach.Target==-20, "modifier targets signed Unity identity");
+Check(!Reserve(3,place.ToString()),"simulated cross-inventory spend denied");
+board.Team=new byte[]{1}; board.Choice=""; board.Letters.Clear();
+board.Buildings.Clear();
+board.Enemies.Clear();
+r.Seats[2].Frame=board.Encode(Array.Empty<ItemState>());
+r.Seats[3].Frame=r.Seats[2].Frame;
+Pump(a,b,c);
+Check(a.Room.State.Team.SequenceEqual(board.Team) && b.Room.State.Choice=="" && a.Room.State.Letters.Count==0, "full frames replace prior effects and drafts");
+Check(a.Room.State.Enemies.Count==0 && b.Room.State.Buildings.Count==0,"removals propagate through snapshots");
+r.Observe("FORT", 1, false, "AXE");
+r.Command(2,r.Seats[2].Revision+"|AXE");
+Check(r.Seats[2].Pending == "", "combat blocks proposals");
+r.Locked=true;
+c.Dispose();
+Pump(a,b);
+Check(r.Seats.Count == 3 && b.Room.Seats.Count == 3, "disconnect reflected on other clients");
+Check(Rejected("345678"), "level locks roster");
+r.Locked=false;
+Check(r.Join()==4 && r.Seats[4].Rack=="", "next guest inherits no tiles");
+foreach(int players in Enumerable.Range(1,4))
+{
+    Check(WaveSize.Ordinary(100,players)==100+(players-1)*25, $"ordinary roster for {players}");
+    Check(WaveSize.Ordinary(0,players)==0,"no ordinary spawns on special-only waves");
+    foreach(var counts in new[]{new[]{1,1,2,1,1},new[]{10,2,12,0},new[]{0,0},new[]{10,30,60}})
+    {
+        var scaled=WaveSize.Mix(counts,players);
+        if(scaled.Sum()!=WaveSize.Ordinary(counts.Sum(),players) ||
+           scaled.Where((n,i)=>n<counts[i] || counts[i]==0 && n!=0).Any())
+            throw new Exception("Invalid mix");
+    }
+    Check(true, $"mixed counts preserve types and match preview for {players}");
+}
+
+var game = new SticksAndStones.Game.GameController();
+var hand = new GuestRack(game, 900, 2);
+var other = new GuestRack(game, 900, 3);
+var opening = hand.Tiles;
+var untouched = other.Tiles;
+Check(opening.Length==6 && opening!=untouched && opening==new GuestRack(game,900,2).Tiles, "separate repeatable draws");
+game.PlacingOrMoving = true;
+Check(!hand.Submit(game,opening) && hand.Tiles==opening,"host placement protected");
+game.PlacingOrMoving = false;
+game.Reject=true;
+Check(!hand.Submit(game,opening) && hand.Tiles==opening && game.Clears==0,"invalid submission rolls back");
+game.Reject=false;
+game.Throw=true;
+try { hand.Submit(game,opening); throw new Exception("missing failure"); }
+catch(InvalidOperationException) {}
+game.Throw=false;
+Check(!GuestRack.Submitting && game.HostStateOk && hand.Tiles==opening && game.StagedLetters.Count==0,"exception restores host state");
+Check(hand.Submit(game,opening[..3]) && hand.Tiles==opening[3..] && game.Clears==0,"partial word only consumes its own tiles");
+Check(hand.Submit(game,opening[3..]) && game.InventoryCount==2 && game.Clears==1 && hand.Tiles=="","one inventory item per submission and one clear");
+Check(!hand.Submit(game,opening) && game.Clears==1 && other.Tiles==untouched && string.Concat(game.RackTiles)=="DOCTOR","guest clear cannot spend another hand");
+game.UIStageLetter('D');
+game.Grow();
+hand.SyncCapacity(game);
+hand.SyncCapacity(game);
+Check(hand.Tiles.Length==2 && string.Concat(game.StagedLetters)=="D" && string.Concat(game.RackTiles)=="OCTOR","shared upgrade draws only new capacity and preserves host staging");
+hand.NextRound(game);
+Check(hand.Tiles.Length==8 && game.HostStateOk,"wave refill to upgraded capacity");

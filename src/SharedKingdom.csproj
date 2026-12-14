@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Version>0.4.0</Version>
+    <GameDir Condition="'$(GameDir)'==''">E:\SteamLibrary\steamapps\common\Towers of Babble</GameDir>
+    <Managed>$(GameDir)\TowersOfBabble_Data\Managed</Managed>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Assembly-CSharp;UnityEngine;UnityEngine.CoreModule;UnityEngine.IMGUIModule;UnityEngine.InputLegacyModule;UnityEngine.UIModule;UnityEngine.TextRenderingModule;netstandard">
+      <HintPath>$(Managed)\%(Identity).dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <PackageReference Include="BepInEx.BaseLib" Version="5.4.20" PrivateAssets="all"/>
+    <PackageReference Include="HarmonyX" Version="2.7.0" PrivateAssets="all"/>
+  </ItemGroup>
+  <Target Name="DeployPlugin" AfterTargets="Build"
+          Condition="'$(DeploySharedKingdom)' == 'true' and '$(Configuration)' == 'Release' and '$(DesignTimeBuild)' != 'true' and Exists('$(GameDir)\BepInEx\core\BepInEx.dll')">
+    <PropertyGroup>
+      <PluginDir>$(GameDir)\BepInEx\plugins\SharedKingdom</PluginDir>
+    </PropertyGroup>
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(PluginDir)" SkipUnchangedFiles="true" />
+    <Message Importance="high" Text="Shared Kingdom plugin deployed to $(PluginDir)" />
+  </Target>
+</Project>

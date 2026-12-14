@@ -1,0 +1,293 @@
+#if MAP_SMOKE
+// Explicit local integration build only. No smoke entry point ships in Release.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using HarmonyLib;
+using SticksAndStones.Data;
+using SticksAndStones.Build;
+using SticksAndStones.Game;
+using SticksAndStones.Map;
+using SticksAndStones.Meta;
+using SticksAndStones.Sim;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SharedKingdom;
+public sealed partial class Plugin
+{
+    Harmony sandbox;
+    Lan probe;
+    readonly List<Lan> spectators=new List<Lan>();
+    static bool NoTestWrites() => false;
+    IEnumerator Start()
+    {
+        var flag=System.IO.Path.Combine(BepInEx.Paths.BepInExRootPath,"shared-kingdom-smoke.once");
+        if(!System.IO.File.Exists(flag)) yield break;
+        System.IO.File.Delete(flag);
+        Logger.LogInfo("SMOKE initializing");
+        Application.runInBackground=true;
+        for(int n=0; n<9000 && !UnitDatabase.Loaded; n++) yield return null;
+        yield return new WaitForSecondsRealtime(3);
+        if (IntroCinematic.Active)
+        {
+            Logger.LogInfo("SMOKE leaving intro");
+            AccessTools.Property(typeof(IntroCinematic),"Active").SetValue(null,false);
+            LevelContext.ReturnToMeta();
+            SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+            yield return new WaitForSecondsRealtime(2);
+        }
+        if(lan!=null || LevelContext.InLevel) {Logger.LogError("SMOKE occupied");yield break;}
+        var it=Smoke();
+        float deadline=Time.realtimeSinceStartup+55;
+        while(true)
+        {
+            try
+            {
+                if(Time.realtimeSinceStartup>deadline) throw new Exception("smoke timed out");
+                foreach(var peer in spectators) peer.Tick();
+                if(!it.MoveNext()) break;
+            }
+            catch(Exception e) {Logger.LogError("SMOKE FAILED "+e);break;}
+            yield return it.Current;
+        }
+        foreach(var peer in spectators) peer.Dispose();
+        probe?.Dispose();
+        Stop("");
+        if(LevelContext.InLevel)
+        {
+            LevelContext.ReturnToMeta();
+            SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+        }
+        yield return new WaitForSecondsRealtime(1);
+        sandbox?.UnpatchSelf();
+        visible=false;
+        Logger.LogInfo("SMOKE FINISHED");
+        Application.Quit();
+    }
+
+    IEnumerator Smoke()
+    {
+        Logger.LogInfo("SMOKE entering test");
+        sandbox=new Harmony("sharedkingdom.tests");
+        foreach(var path in new[]{"SticksAndStones.Net.LeaderboardClient:StartRun","SticksAndStones.Meta.PlayHistory:Record",
+            "SticksAndStones.Net.SteamAchievements:OnWordFormed","SticksAndStones.Build.KnownWords:Add",
+            "SticksAndStones.Meta.SemanticLog:Record","SticksAndStones.Sim.WaveManager:SubmitScore","SticksAndStones.Sim.WaveManager:OnAbandonRun"})
+            sandbox.Patch(AccessTools.Method(path),prefix:new HarmonyMethod(typeof(Plugin),nameof(NoTestWrites)));
+        lan=new Lan(); lan.Host("314159",System.Net.IPAddress.Loopback);
+        probe=new Lan(); probe.Join("127.0.0.1","314159");
+        while(probe.Me==0){probe.Tick();yield return null;}
+#if FOUR_SEATS
+        for(int i=0;i<2;i++)
+        {
+            var peer=new Lan();
+            peer.Join("127.0.0.1","314159");
+            spectators.Add(peer);
+            while(peer.Me==0) {probe.Tick();yield return null;}
+        }
+#endif
+        LevelContext.BeginLevel("CASTLE",new List<string>());
+        LevelBuildIn.Pending=true;
+        SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+        yield return null;
+        while(probe.Room.State==null || !game || LevelBuildIn.Blocking)
+        {probe.Tick();yield return null;}
+        Logger.LogInfo("SMOKE CASTLE host grid "+MapGrid.Active.cols+"x"+MapGrid.Active.rows+" players "+ActivePlayers);
+        if(ActivePlayers!=2+spectators.Count || probe.Room.State.Players!=ActivePlayers) throw new Exception("count");
+        var guest=hands[2];
+        var rack=Read<Rack>(guest,"hand");
+        rack.Clear();
+        foreach(char c in "FORTAXE") rack.TryAdd(c);
+        while(probe.Room.Seats[2].Rack!="FORTAXE"){probe.Tick();yield return null;}
+        var before=string.Concat(game.RackTiles);
+        probe.Command("FORT");
+        for(int i=0;i<100 && probe.Room.State.Hand.Count==0;i++){probe.Tick();yield return new WaitForSecondsRealtime(.025f);}
+        if(probe.Room.State.Hand.Count==0)
+        {
+            throw new Exception("word rejected "+probe.Room.Seats[2].Feedback+" "+Read<string>(game,"_message"));
+        }
+        else Logger.LogInfo("SMOKE submitted FORT, tiles "+guest.Tiles);
+        if(string.Concat(game.RackTiles)!=before) throw new Exception("host rack mutation");
+        var grid=MapGrid.Active;
+        var coord=Vector2Int.zero;
+        for(int x=4;x<grid.cols-3 && coord==Vector2Int.zero;x++)
+            for(int y=4;y<grid.rows-3;y++) if((bool)Call(game,"FootprintValid",new Vector2Int(x,y),2))
+            {coord=new Vector2Int(x,y);break;}
+        probe.Command(new BuildAction('P',probe.Room.State.Hand[0].Id,coord.x,coord.y).ToString());
+        for(int i=0;i<100 && !probe.Room.State.Buildings.Any(t=>t.Owner==2);i++){probe.Tick();yield return new WaitForSecondsRealtime(.025f);}
+        if(!probe.Room.State.Buildings.Any(t=>t.Owner==2)) throw new Exception("no placement "+probe.Room.Seats[2].Feedback);
+        Logger.LogInfo("SMOKE guest placed at "+coord);
+        var first=probe.Room.State.Buildings.First(t=>t.Owner==2);
+        var wood=game.Store.Get("wood");
+        var crystal=game.Store.Get("crystal");
+        var ore=game.Store.Get("ore");
+        probe.Command("AXE");
+        for(int i=0;i<100 && probe.Room.State.Hand.Count==0;i++){probe.Tick();yield return new WaitForSecondsRealtime(.025f);}
+        if(guest.Tiles!="" || game.Store.Get("wood")!=wood+10 || game.Store.Get("ore")!=ore+10 ||
+            game.Store.Get("crystal")!=crystal+5) throw new Exception("clear payout "+probe.Room.Seats[2].Feedback);
+        Logger.LogInfo("SMOKE actual rack clear paid 10/10/5");
+        var axe=probe.Room.State.Hand.Single();
+        probe.Command(new BuildAction('P',axe.Id,coord.x,coord.y).ToString());
+        for(int i=0;i<18;i++){probe.Tick();yield return new WaitForSecondsRealtime(.025f);}
+        if(probe.Room.State.Hand.Single().Id!=axe.Id || !probe.Room.Seats[2].Feedback.Contains("unavailable"))
+            throw new Exception("collision not resolved");
+        Logger.LogInfo("SMOKE blocked placement kept AXE");
+        var nextCell=Vector2Int.zero;
+        for(int x=10;x<grid.cols-3 && nextCell==Vector2Int.zero;x++)
+            for(int y=6;y<grid.rows-3;y++) if((bool)Call(game,"FootprintValid",new Vector2Int(x,y),2))
+            {nextCell=new Vector2Int(x,y);break;}
+        probe.Command(new BuildAction('M',first.Id,nextCell.x,nextCell.y).ToString());
+        for(int i=0;i<18;i++){probe.Tick();yield return new WaitForSecondsRealtime(.025f);}
+        if(!probe.Room.State.Buildings.Any(t=>t.X==nextCell.x && t.Y==nextCell.y)) throw new Exception("guest move failed");
+        coord=nextCell;
+        Logger.LogInfo("SMOKE owner moved FORT to "+coord);
+        // Make FORT a teammate's tower for the cross-owner attachment test.
+        var built = Building.All.Single(t=>t.GetInstanceID()==first.Id);
+        probe.Command(new BuildAction('T',first.Id,2).ToString());
+        for(int i=0;i<14;i++){probe.Tick();yield return new WaitForSecondsRealtime(.025f);}
+        if((int)built.TargetMode!=2) throw new Exception("owner targeting");
+        owners[built]=1;
+        probe.Command(new BuildAction('D',first.Id).ToString());
+        for(int i=0;i<16;i++){probe.Tick();yield return new WaitForSecondsRealtime(.025f);}
+        if(!built || !probe.Room.Seats[2].Feedback.Contains("unavailable")) throw new Exception("owner gate failed");
+        Logger.LogInfo("SMOKE teammate delete refused");
+        UnitDatabase.TryGet("strong",out var strong);
+        bags[2].Add(strong.ShallowClone());
+        while(probe.Room.State.Hand.Count<2){probe.Tick();yield return null;}
+        probe.Command(new BuildAction('P',probe.Room.State.Hand.Last().Id,coord.x,coord.y,first.Id).ToString());
+        for(int i=0;i<30;i++){probe.Tick();yield return new WaitForSecondsRealtime(.025f);}
+        if(!probe.Room.State.Buildings.Any(t=>t.Mods.Count==1)) throw new Exception("modifier "+probe.Room.Seats[2].Feedback);
+        Logger.LogInfo("SMOKE guest modifier linked to teammate on host");
+        foreach(var key in currencies) game.Store.Add(key,2000);
+        Call(game,"BuyHarvestUpgrade");
+        Call(game,"BuyRackUpgrade");
+        Call(game,"OpenCards",false,false);
+        if(DraftSummary().Length==0) throw new Exception("ore offer");
+        Call(game,"ApplyCard",0);
+        Call(game,"OpenCards",true,false);
+        if(!game.LetterDraftOpen || DraftSummary().Length==0) throw new Exception("crystal offer");
+        Call(game,"ApplyCard",0);
+        if(game.OreDraftsOpened!=1 || game.CrystalDraftsOpened!=1 || RunBuffs.HarvestAmountWood<1)
+            throw new Exception("host upgrade purchases");
+        if(!Relics.Grant("poetic")) throw new Exception("relic");
+        if(!built.GrantExtraSlot()) throw new Exception("slot");
+        built.BuffDmgPct=.35f;
+        built.RoundDamage=127;
+        MatchStats.Rows.Single(r=>r.id==built.StatsId).dmg[0]=127;
+        var minor=Quests.All.First(q=>!q.major);
+        minor.progress=minor.target;
+        minor.state=Quests.State.Complete;
+        minor.rewardStat=Quests.MinorStat.Damage;
+        float beforeClaim=RunBuffs.Damage;
+        game.UIClaimQuest(minor);
+        if(RunBuffs.Damage<=beforeClaim || Quests.All.Contains(minor)) throw new Exception("minor quest claim");
+        float payout=RunBuffs.Damage;
+        var quest=Quests.All[0];
+        quest.progress=quest.target; quest.state=Quests.State.Complete;
+        var expectedKind=quest.kind;
+        var expectedBuff=RunBuffs.HarvestAmountWood;
+        var enemy=Enemy.Spawn(new Vector3(1,2,0),waves.Stats,(Enemy.EnemyType)0,Read<Transform>(waves,"_root"),1f,0f);
+        enemy.ApplyStun(2);
+        enemy.ApplyDot(2,3,built);
+        var statusData=CaptureEnemy(enemy);
+        enemy.gameObject.SetActive(false);
+        Destroy(enemy.gameObject);
+        for(int i=0;i<14;i++){probe.Tick();yield return new WaitForSecondsRealtime(.025f);}
+        var damage=built.EffectiveDamage();
+        var semantic=built.SemModPct();
+        var terrain=TerrainCode();
+        Logger.LogInfo("SMOKE host upgrades, targeting and status capture OK");
+        var snapshot=probe.Room.State;
+        var guestTiles=probe.Room.Seats[2].Rack;
+        if(snapshot.Letters.Count==0 || snapshot.RackUpgrades!=1) throw new Exception("snapshot purchases");
+        foreach(var peer in spectators)
+        {
+            if(!peer.Room.State.Team.SequenceEqual(snapshot.Team) ||
+                peer.Room.State.Buildings.Single().Mods.Count!=1 || peer.Room.State.Hand.Count!=0 ||
+                peer.Room.State.RackCapacity!=snapshot.RackCapacity ||
+                peer.Room.State.Letters.Count!=snapshot.Letters.Count) throw new Exception("additional guest parity");
+            peer.Command("+");
+        }
+        probe.Command("+");
+        while(lan.Room.Seats.Any(p=>p.Key!=1 && !p.Value.Ready)) {probe.Tick();yield return null;}
+        Call(waves,"StartWave");
+        for(int i=0;i<150 && (probe.Room.Prep || probe.Room.State.Enemies.Count==0);i++)
+        {probe.Tick();yield return new WaitForSecondsRealtime(.025f);}
+        var combat=probe.Room.State;
+        if(probe.Room.Prep || combat.Enemies.Count==0 || !combat.Buildings.Single().Locked) throw new Exception("start wave");
+        Logger.LogInfo("SMOKE captured native wave with "+combat.Enemies.Count+" enemies");
+        var swapped=lan;lan=probe;probe=swapped;
+        swapped.Room.Prep=true;
+        lan.Room.Prep=true;
+        lan.Room.State=snapshot;
+        swapped.Room.Seats[2].Frame=snapshot.Encode(snapshot.Hand);
+
+        FollowHost();
+        yield return null;
+        for (int i=0;i<100 && lastFrame==null;i++)
+        {
+            swapped.Tick();
+            yield return new WaitForSecondsRealtime(.05f);
+        }
+        if(!guestScene || lastFrame==null || replicas.Count==0) throw new Exception("guest scene failed");
+        if(string.Concat(game.RackTiles)!=guestTiles || game.InventoryCount!=1) throw new Exception("guest rack or stock mismatch");
+        Logger.LogInfo("SMOKE guest scene "+LevelContext.SeedWord+" replica "+replicas.Count+" guest rack OK");
+        if(terrain!=TerrainCode() || ResourceNode.All.Count!=snapshot.Deposits.Count ||
+            ResourceNode.All.Any(n=>!snapshot.Deposits.ContainsKey(CellKey(n.anchor)))) throw new Exception("map mismatch");
+        Logger.LogInfo("SMOKE terrain and "+snapshot.Deposits.Count+" resource anchors match");
+        var replica=replicas.Values.First(t=>owners[t]==1);
+        if(replica.AttachedModCount!=1) throw new Exception("missing modifier");
+        Logger.LogInfo("SMOKE guest building "+replica.Base.word+" "+replica.Anchor+" health "+replica.Health);
+        if(game.OreDraftsOpened!=1 || game.CrystalDraftsOpened!=1 || RunBuffs.HarvestAmountWood!=expectedBuff ||
+            RunBuffs.Damage!=payout || !Relics.Has("poetic") || !replica.HasSlotUpgrade || (int)replica.TargetMode!=2 ||
+            MatchStats.Rows.Single(r=>r.id==replica.StatsId).dmg[0]!=127 || replica.RoundDamage!=127 || replica.SemModPct()!=semantic || replica.EffectiveDamage()!=damage ||
+            Quests.All[0].kind!=expectedKind || Quests.All[0].state!=Quests.State.Complete)
+            throw new Exception("guest team effects mismatch");
+        var costBefore=game.Store.Get("wood");
+        Call(game,"BuyHarvestUpgrade");
+        if(game.Store.Get("wood")!=costBefore || RunBuffs.HarvestAmountWood!=expectedBuff) throw new Exception("guest purchase");
+        RunBuffs.HarvestAmountWood=-5;
+        char stray=Enumerable.Range(65,26).Select(i=>(char)i).First(c=>!snapshot.Letters.ContainsKey(c));
+        LetterBuffs.Set(stray,"damage",999,1);
+        for(int i=0;i<10;i++){swapped.Tick();yield return new WaitForSecondsRealtime(.025f);}
+        if(LetterBuffs.TryGet(stray,out _,out _) || RunBuffs.HarvestAmountWood!=expectedBuff || Relics.ActiveList.Count(d=>d.id=="poetic")!=1)
+            throw new Exception("repeated effects");
+        Logger.LogInfo("SMOKE guest team upgrades, quest, relic, effective stats, ownership and repeat frames OK");
+        Call(game,"PickUp",0);
+        Call(game,"TryPlaceStructure",new Vector2Int(10,7));
+        for(int i=0;i<8;i++){swapped.Tick();yield return new WaitForSecondsRealtime(.025f);}
+        if(swapped.Room.Seats[2].Pending!=new BuildAction('P',axe.Id,10,7).ToString()) throw new Exception("guest click not forwarded");
+        Logger.LogInfo("SMOKE native guest placement command received");
+        snapshot.Enemies.Add(new Mob { Id=100,Kind=0,Effects=statusData,Max=5,Health=4,X=1,Y=2 });
+        snapshot.Shots.Add(new Shot { Target=100, Style=0, X=0,Y=0,Scale=1 });
+        swapped.Room.Prep=false;
+        swapped.Room.Seats[2].Frame=snapshot.Encode(snapshot.Hand);
+        for(int i=0;i<10;i++){swapped.Tick();yield return new WaitForSecondsRealtime(.025f);}
+        if(!WaveState.Combat || actors.Count!=1 || actors[100].Health!=4 || !actors[100].IsStunned || Read<IList>(actors[100],"_dots").Count!=1) throw new Exception("enemy state");
+        Logger.LogInfo("SMOKE combat frame and guest enemy health OK");
+        swapped.Room.Seats[2].Frame=combat.Encode(combat.Hand);
+        for(int i=0;i<12;i++){swapped.Tick();yield return new WaitForSecondsRealtime(.025f);}
+        if(actors.Count!=combat.Enemies.Count || !replica.Locked || combat.Enemies.Any(m=>actors[m.Id].Health!=m.Health))
+            throw new Exception("live combat");
+        snapshot.Enemies.Clear();
+        snapshot.Shots.Clear();
+        swapped.Room.Prep=true;
+        swapped.Room.Seats[2].Frame=snapshot.Encode(snapshot.Hand);
+        for(int i=0;i<12;i++){swapped.Tick();yield return new WaitForSecondsRealtime(.025f);}
+        if(actors.Count!=0 || WaveState.Combat || replica.Locked) throw new Exception("return to prep");
+        Logger.LogInfo("SMOKE native combat and return to prep OK");
+        Logger.LogInfo("SMOKE PASSED");
+    }
+
+    static string TerrainCode()
+    {
+        var map=MapTerrain.Active;
+        var cells=new System.Text.StringBuilder();
+        for(int y=0;y<map.Rows;y++)
+            for(int x=0;x<map.Cols;x++) cells.Append((int)map.CellAt(x,y));
+        return cells.ToString();
+    }
+
+}
+#endif
