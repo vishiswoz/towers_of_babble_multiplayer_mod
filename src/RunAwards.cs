@@ -79,6 +79,27 @@ internal sealed class AwardReceipt
         Run=run; Level=level; this.finalWave=finalWave;
     }
 
+    public int Points=>points;
+
+    // Never send this to other players. A fresh Steam invitation can return
+    // to an existing run after the guest process has restarted.
+    public string Checkpoint(string session,int difficulty)=>string.Join("|",session,Run,Level,
+        finalWave,difficulty,words,kills,points,endless,Cleared?1:0);
+
+    public static AwardReceipt Restore(string text,string session,int run,string level,out int difficulty)
+    {
+        difficulty=0;
+        if(string.IsNullOrEmpty(text)) return null;
+        var p=text.Split('|');
+        if(p.Length!=10 || p[0]!=session || p[1]!=run.ToString() || p[2]!=level) return null;
+        var v=new int[7];
+        for(int i=0;i<v.Length;i++)
+            if(!int.TryParse(p[i+3],out v[i]) || v[i]<0) return null;
+        if(v[0]==0 || v[1]>7 || v[2]>RunAwards.MaxWords || v[6]>1) return null;
+        difficulty=v[1];
+        return new AwardReceipt(run,level,v[0]) {words=v[2],kills=v[3],points=v[4],endless=v[5],Cleared=v[6]==1};
+    }
+
     public bool Apply(RunAwards a,IProgressSink sink)
     {
         if(a==null || Run!=a.Run || Level!=a.Level || finalWave<=0 ||

@@ -71,14 +71,23 @@ public sealed partial class Plugin
     {
         Logger.LogInfo("SMOKE entering test");
         SandboxSaves();
-        lan=new Lan(); lan.Host("314159",System.Net.IPAddress.Loopback);
-        probe=new Lan(); probe.Join("127.0.0.1","314159");
+        SteamSmoke();
+        lan=new Lan();
+        probe=new Lan();
+#if FOUR_SEATS
+        var hub=new PairLink();
+        lan.OpenSteam(hub,"314159");
+        probe.OpenSteam(new PairLink(hub,2),"314159");
+#else
+        lan.Host("314159",System.Net.IPAddress.Loopback);
+        probe.Join("127.0.0.1","314159");
+#endif
         while(probe.Me==0){probe.Tick();yield return null;}
 #if FOUR_SEATS
         for(int i=0;i<2;i++)
         {
             var peer=new Lan();
-            peer.Join("127.0.0.1","314159");
+            peer.OpenSteam(new PairLink(hub,(ulong)(3+i)),"314159");
             spectators.Add(peer);
             while(peer.Me==0) {probe.Tick();yield return null;}
         }
@@ -114,6 +123,20 @@ public sealed partial class Plugin
         for(int i=0;i<100 && !probe.Room.State.Buildings.Any(t=>t.Owner==2);i++){probe.Tick();yield return new WaitForSecondsRealtime(.025f);}
         if(!probe.Room.State.Buildings.Any(t=>t.Owner==2)) throw new Exception("no placement "+probe.Room.Seats[2].Feedback);
         Logger.LogInfo("SMOKE guest placed at "+coord);
+#if FOUR_SEATS
+        hub.Connections[2].Dispose();
+        probe.Tick();
+        if(!probe.Reconnecting) throw new Exception("Steam disconnect detection");
+#else
+        probe.Retry();
+#endif
+        for(int i=0;i<12 && lan.Room.Seats[2].Connected;i++) yield return new WaitForSecondsRealtime(.04f);
+        if(lan.Room.Seats[2].Connected || !hands.ContainsKey(2) || !bags.ContainsKey(2)) throw new Exception("seat reservation failed");
+        probe.Retry(true);
+        for(int i=0;i<30 && !probe.Connected;i++) {probe.Tick(); yield return new WaitForSecondsRealtime(.04f);}
+        if(!probe.Connected || probe.Me!=2 || probe.Room.Seats[2].Rack!="AXE" ||
+            !probe.Room.State.Buildings.Any(t=>t.Owner==2)) throw new Exception("native rejoin");
+        Logger.LogInfo("SMOKE reconnect to P2 rack and FORT OK");
         var first=probe.Room.State.Buildings.First(t=>t.Owner==2);
         var wood=game.Store.Get("wood");
         var crystal=game.Store.Get("crystal");
@@ -270,6 +293,21 @@ public sealed partial class Plugin
         if(LetterBuffs.TryGet(stray,out _,out _) || RunBuffs.HarvestAmountWood!=expectedBuff || Relics.ActiveList.Count(d=>d.id=="poetic")!=1)
             throw new Exception("repeated effects");
         Logger.LogInfo("SMOKE guest team upgrades, quest, relic, effective stats, ownership and repeat frames OK");
+#if FOUR_SEATS
+        int rejoined=lan.Rejoins;
+        hub.Connections[2].Dispose();
+        bool offline=false;
+        for(int i=0;i<165 && lan.Rejoins==rejoined;i++)
+        {
+            swapped.Tick();
+            offline|=lan.Reconnecting;
+            yield return new WaitForSecondsRealtime(.03f);
+        }
+        if(!offline || !lan.Connected || lan.Rejoins==rejoined || lan.Me!=2 ||
+            game.InventoryCount!=1 || !replica || !guestScene || string.Concat(game.RackTiles)!=guestTiles)
+            throw new Exception("automatic in-scene reconnect");
+        Logger.LogInfo("SMOKE automatic Steam guest reconnect restored rack, inventory and live board");
+#endif
         Call(game,"PickUp",0);
         Call(game,"TryPlaceStructure",new Vector2Int(10,7));
         for(int i=0;i<8;i++){swapped.Tick();yield return new WaitForSecondsRealtime(.025f);}
@@ -300,6 +338,11 @@ public sealed partial class Plugin
         for(int i=0;i<24;i++){swapped.Tick();yield return new WaitForSecondsRealtime(.025f);}
         if(guestScene || saveWarning || !receipt.Cleared) throw new Exception("guest missing victory");
         VerifyDisk("guest",73+won.Points);
+        receipt=null;
+        ReceiveAwards(won);
+        if(receipt==null || receipt.Points!=won.Points || PlayerRank.RankPoints!=73+won.Points)
+            throw new Exception("new invite duplicated progress");
+        Logger.LogInfo("SMOKE recovered receipt after guest reload");
         foreach(var peer in spectators)
         {
             string name="guest"+peer.Me;
@@ -332,6 +375,61 @@ public sealed partial class Plugin
             throw new Exception("rank reload");
         Logger.LogInfo("SMOKE new player rank and clear persisted");
         Logger.LogInfo("SMOKE PASSED");
+    }
+
+#if FOUR_SEATS
+    // Native local socket pairs exercise the Steam transport without inviting
+    // real people. The four simulated seats have distinct test identities.
+    sealed class PairLink : ISteamLink
+    {
+        readonly PairLink hub;
+        readonly ulong id;
+        readonly Queue<IChannel> queue=new Queue<IChannel>();
+        public readonly Dictionary<ulong,IChannel> Connections=new Dictionary<ulong,IChannel>();
+        public bool Hosting=>hub==null;
+        public PairLink(PairLink hub=null,ulong id=0) {this.hub=hub; this.id=id;}
+        public IChannel Accept()=>queue.Count>0 ? queue.Dequeue() : null;
+        public IChannel Connect()
+        {
+            var x=new Steamworks.SteamNetworkingIdentity();
+            var y=new Steamworks.SteamNetworkingIdentity();
+            x.SetSteamID64(SticksAndStones.Net.SteamService.SteamId64);
+            y.SetSteamID64(SticksAndStones.Net.SteamService.SteamId64);
+            if(!Steamworks.SteamNetworkingSockets.CreateSocketPair(out var a,out var b,false,ref x,ref y))
+                throw new Exception("test socket pair");
+            hub.Connections[id]=new SteamChannel(a,id,false);
+            hub.queue.Enqueue(hub.Connections[id]);
+            return new SteamChannel(b,1,true);
+        }
+        public void Dispose() { while(queue.Count>0) queue.Dequeue().Dispose(); }
+    }
+#endif
+
+    void SteamSmoke()
+    {
+        if(!SticksAndStones.Net.SteamService.Ready)
+        {
+            Logger.LogWarning("SMOKE Steam offline");
+            return;
+        }
+        using var listener=new SteamLink();
+        var x=new Steamworks.SteamNetworkingIdentity();
+        var y=new Steamworks.SteamNetworkingIdentity();
+        x.SetSteamID64(SticksAndStones.Net.SteamService.SteamId64);
+        y.SetSteamID64(SticksAndStones.Net.SteamService.SteamId64);
+        if(!Steamworks.SteamNetworkingSockets.CreateSocketPair(out var a,out var b,false,ref x,ref y))
+            throw new Exception("Steam socket pair");
+        using var hostChannel=new SteamChannel(a,1,false);
+        using var guestChannel=new SteamChannel(b,2,true);
+        string command=null,frame=null;
+        if(!hostChannel.Ready || !guestChannel.Ready) throw new Exception("Steam not ready");
+        guestChannel.Send("SK6|guest");
+        hostChannel.Receive(s=>command=s);
+        string input=new string('X',65000);
+        hostChannel.Snapshot(input);
+        guestChannel.Receive(s=>frame=s);
+        if(command!="SK6|guest" || frame!=input) throw new Exception("Steam packet transfer");
+        Logger.LogInfo("SMOKE Steam listener, socket pair, compressed board and command OK");
     }
 
     static string TerrainCode()

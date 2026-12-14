@@ -94,7 +94,7 @@ public sealed partial class Plugin
     static bool UpdatePlayer(GameController __instance)
     {
         if (!Guest) return true;
-        if (instance.lastFrame==null) return false;
+        if (instance.lastFrame==null || instance.lan.Reconnecting) return false;
         // Leave the native pointer and typing path intact. The slow tick
         // would otherwise heal buildings and recalculate local buffs.
         Write(__instance,"_slowTick",-1f);
@@ -138,7 +138,7 @@ public sealed partial class Plugin
     }
     void Vote()
     {
-        if (!lan.Room.Prep || waiting>=0 || lastFrame?.Choice.Length>0) return;
+        if (!lan.Connected || !lan.Room.Prep || waiting>=0 || lastFrame?.Choice.Length>0) return;
         bool ready=lan.Room.Seats[lan.Me].Ready;
         lan.Command(ready?"-":"+");
         Toast(ready?"Ready vote withdrawn":"Ready. Waiting for the team.");
@@ -146,6 +146,7 @@ public sealed partial class Plugin
 
     bool SendAction(string action)
     {
+        if(!lan.Connected) return false;
         var seat=lan.Room.Seats[lan.Me];
         if (lastFrame?.Choice.Length>0) { Toast("Waiting for the host to choose."); return false; }
         if (!lan.Room.Prep || lastFrame==null || waiting>=0 || seat.Pending!="")

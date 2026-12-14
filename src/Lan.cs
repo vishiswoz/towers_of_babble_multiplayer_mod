@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -7,28 +8,80 @@ using System.Threading.Tasks;
 
 namespace SharedKingdom;
 
-// Pump on Unity's main thread. Bound frame sizes and work per tick.
+internal interface IChannel : IDisposable
+{
+    ulong Account { get; }
+    bool Ready { get; }
+    void Send(string line);
+    void Snapshot(string line);
+    void Receive(Action<string> handle);
+}
+
+internal interface ISteamLink : IDisposable
+{
+    bool Hosting { get; }
+    IChannel Accept();
+    IChannel Connect();
+}
+
+// Both transports use the same handshake, seat ownership and command checks.
 internal sealed class Lan : IDisposable
 {
     public const int Port = 28741;
     public readonly Room Room = new Room();
     public int Me { get; private set; }
-    public bool Hosting => listener != null;
-    readonly List<Peer> peers = new List<Peer>();
+    public bool Hosting => listener!=null || steam?.Hosting==true;
+    public bool Steam => steam!=null;
+    public bool Reconnecting { get; private set; }
+    public int Rejoins { get; private set; }
+    public bool Connected => Me!=0 && !Reconnecting;
+    readonly List<Peer> peers=new List<Peer>();
+    readonly string secret=Guid.NewGuid().ToString("N");
     TcpListener listener;
-    Task connecting;
+    ISteamLink steam;
+    IPAddress address;
     string code;
-
+    DateTime retry;
+    bool hello;
+    public Lan(string resumeKey=null)
+    {
+        if(resumeKey!=null && Guid.TryParseExact(resumeKey,"N",out _)) secret=resumeKey;
+    }
     sealed class Peer : IDisposable
     {
-        public readonly TcpClient Client;
+        public readonly IChannel Link;
         public int Id;
-        public DateTime Last = DateTime.UtcNow;
+        DateTime last=DateTime.UtcNow;
+        public Peer(IChannel link) { Link=link; }
+        public void Receive(Action<string> handle)
+        {
+            if((DateTime.UtcNow-last).TotalSeconds>(Id==0?24:15)) throw new TimeoutException("Room timed out");
+            if(!Link.Ready) return;
+            Link.Receive(line=>{ last=DateTime.UtcNow; handle(line); });
+        }
+        public void Dispose()=>Link.Dispose();
+    }
+
+    sealed class TcpChannel : IChannel
+    {
+        public readonly TcpClient Client;
+        public ulong Account=>0;
+        public Task Connecting;
+        public bool Ready
+        {
+            get
+            {
+                if(Connecting==null) return true;
+                if(!Connecting.IsCompleted) return false;
+                Connecting.GetAwaiter().GetResult();
+                return true;
+            }
+        }
         string pending = "";
         readonly byte[] buffer;
         readonly int limit;
         Task writing;
-        public Peer(TcpClient client, bool receivesFrames = false)
+        public TcpChannel(TcpClient client, bool receivesFrames = false)
         {
             Client = client;
             Client.NoDelay = true;
@@ -53,10 +106,9 @@ internal sealed class Lan : IDisposable
         public void Receive(Action<string> handle)
         {
             var socket = Client.Client;
-            if ((DateTime.UtcNow - Last).TotalSeconds > 12) throw new TimeoutException();
             if (!socket.Poll(0, SelectMode.SelectRead)) return;
             int n = socket.Receive(buffer);
-            if (n == 0) throw new Exception("Room closed, full, in progress or wrong code");
+            if (n == 0) throw new IOException("Room closed, full, in progress or wrong code");
             pending += Encoding.ASCII.GetString(buffer, 0, n);
             int end, count = 0;
             while ((end = pending.IndexOf('\n')) >= 0)
@@ -64,80 +116,142 @@ internal sealed class Lan : IDisposable
                 if (++count > 32 || end > limit) throw new FormatException();
                 handle(pending.Substring(0, end));
                 pending = pending.Substring(end + 1);
-                Last = DateTime.UtcNow;
             }
             if (pending.Length > limit) throw new FormatException();
         }
     }
 
-    public void Host(string pin, IPAddress bind = null)
+
+    public void Host(string pin,IPAddress bind=null)
     {
-        listener = new TcpListener(bind ?? IPAddress.Any, Port);
+        listener=new TcpListener(bind??IPAddress.Any,Port);
         listener.Start();
-        Me = 1;
-        code = pin;
+        Me=1;
+        code=pin;
     }
 
-    public void Join(string address, string pin)
+    public void Join(string ip,string pin)
     {
-        var peer = new Peer(new TcpClient(), true);
-        peers.Add(peer);
-        code = pin;
-        connecting = peer.Client.ConnectAsync(IPAddress.Parse(address), Port);
+        address=IPAddress.Parse(ip);
+        code=pin;
+        Connect();
     }
 
-    public void ConfirmSave(RunAwards a)
+    public void OpenSteam(ISteamLink transport,string key)
     {
-        if(!Hosting && Me>1) peers[0].Send($"saved|{a.Run}|{a.Points}");
+        steam=transport;
+        code=key;
+        if(Hosting) Me=1;
+        else Connect();
     }
+
+    void Connect()
+    {
+        hello=false;
+        if(Steam) peers.Add(new Peer(steam.Connect()));
+        else
+        {
+            var link=new TcpChannel(new TcpClient(),true);
+            try
+            {
+                link.Connecting=link.Client.ConnectAsync(address,Port);
+                peers.Add(new Peer(link));
+            }
+            catch { link.Dispose(); throw; }
+        }
+    }
+
+    // A broken link must never throw through the game's native input code.
+    void Send(string line)
+    {
+        if(!Connected || Hosting) return;
+        try { peers[0].Link.Send(line); }
+        catch(Exception e) when(NetworkError(e)) { Retry(); }
+    }
+
+    public void ConfirmSave(RunAwards a)=>Send($"saved|{a.Run}|{a.Points}");
 
     public void Command(string action)
     {
-        var line = Room.Seats[Me].Revision + "|" + action;
-        if (Hosting) Room.Command(1, line);
-        else if (Me > 1) peers[0].Send(line);
+        if(!Connected) return;
+        var line=Room.Seats[Me].Revision+"|"+action;
+        if(Hosting) Room.Command(1,line);
+        else Send(line);
+    }
+
+    static bool NetworkError(Exception e)=>e is IOException || e is SocketException ||
+        e is TimeoutException || e is ObjectDisposedException;
+
+    public void Retry(bool now=false)
+    {
+        if(Me<=1) return;
+        foreach(var p in peers) p.Dispose();
+        peers.Clear();
+        Reconnecting=true;
+        retry=DateTime.UtcNow.AddSeconds(now?0:2);
+    }
+
+    void ClientTick()
+    {
+        if(peers.Count==0)
+        {
+            if(DateTime.UtcNow<retry) return;
+            Connect();
+        }
+        var peer=peers[0];
+        if(!hello && peer.Link.Ready)
+        {
+            peer.Link.Send("SK6|"+code+"|"+secret+"|"+(Me==0?"":Room.Session));
+            hello=true;
+        }
+        peer.Receive(line=>
+        {
+            int id=Room.Read(line);
+            if(Reconnecting) Rejoins++;
+            Reconnecting=false;
+            peer.Id=Me=id;
+        });
+        if(hello && Connected) peer.Link.Send(".");
+    }
+
+    int Admit(Peer peer,string line)
+    {
+        var f=line.Split('|');
+        if(f.Length!=4 || f[0]!="SK6" || f[1]!=code || !Guid.TryParseExact(f[2],"N",out _) ||
+            (f[3]!="" && f[3]!=Room.Session)) return 0;
+        // Steam identifies the connection. Never trust a Steam ID in a packet.
+        if(Steam && peer.Link.Account==0) return 0;
+        return Room.Join(Steam ? "steam:"+peer.Link.Account : "lan:"+f[2]);
     }
 
     public void Tick()
     {
-        if (!Hosting)
+        if(!Hosting)
         {
-            var peer = peers[0];
-            if (connecting != null)
-            {
-                if (!connecting.IsCompleted)
-                {
-                    if ((DateTime.UtcNow - peer.Last).TotalSeconds > 12) throw new TimeoutException();
-                    return;
-                }
-                connecting.GetAwaiter().GetResult();
-                connecting = null;
-                peer.Send("SK5|" + code);
-            }
-            peer.Receive(line => Me = Room.Read(line));
-            if (Me != 0) peer.Send(".");
+            try { ClientTick(); }
+            catch(Exception e) when(Me>1 && NetworkError(e)) { Retry(); }
             return;
         }
-        if (listener.Pending())
+        IChannel incoming=Steam ? steam.Accept() :
+            listener.Pending() ? new TcpChannel(listener.AcceptTcpClient()) : null;
+        if(incoming!=null)
         {
-            var c = listener.AcceptTcpClient();
-            if (Room.Locked || peers.Count >= Room.MaxPlayers - 1) c.Close();
-            else peers.Add(new Peer(c));
+            if(peers.Count>=Room.MaxPlayers+2) incoming.Dispose();
+            else peers.Add(new Peer(incoming));
         }
-        for (int i = peers.Count - 1; i >= 0; i--)
+        for(int i=peers.Count-1;i>=0;i--)
         {
-            var peer = peers[i];
+            var peer=peers[i];
             try
             {
-                peer.Receive(line =>
+                peer.Receive(line=>
                 {
-                    if (peer.Id != 0) Room.Command(peer.Id, line);
-                    else if (line == "SK5|" + code && (peer.Id = Room.Join()) > 0) return;
-                    else throw new FormatException();
+                    if(peer.Id!=0) Room.Command(peer.Id,line);
+                    else if((peer.Id=Admit(peer,line))==0) throw new FormatException();
                 });
-                if (peer.Id != 0) peer.Snapshot(Room.Snapshot(peer.Id));
+                if(peer.Id!=0) peer.Link.Snapshot(Room.Snapshot(peer.Id));
             }
-            catch (Exception)
+            catch(Exception)
             {
                 Room.Leave(peer.Id);
                 peer.Dispose();
@@ -149,7 +263,8 @@ internal sealed class Lan : IDisposable
     public void Dispose()
     {
         listener?.Stop();
-        foreach (var peer in peers) peer.Dispose();
+        foreach(var peer in peers) peer.Dispose();
         peers.Clear();
+        steam?.Dispose();
     }
 }

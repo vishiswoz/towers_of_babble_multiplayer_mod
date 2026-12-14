@@ -7,6 +7,8 @@ namespace SharedKingdom;
 internal sealed class Seat
 {
     public bool Ready;
+    public bool Connected=true;
+    public string Identity;
     public int Revision;
     public int SavedRun, SavedPoints;
     public string Rack = "";
@@ -20,7 +22,18 @@ internal sealed class Room
 {
     public const int MaxPlayers = 4;
     public readonly Dictionary<int, Seat> Seats = new Dictionary<int, Seat> { [1] = new Seat() };
-    public bool Locked;
+    public string Session=Guid.NewGuid().ToString("N");
+    bool locked;
+    public bool Locked
+    {
+        get=>locked;
+        set
+        {
+            if(locked && !value)
+                foreach(int id in Seats.Keys.Where(id=>!Seats[id].Connected).ToArray()) Seats.Remove(id);
+            locked=value;
+        }
+    }
     public string Level = "";
     public int Wave;
     public bool Prep;
@@ -29,16 +42,25 @@ internal sealed class Room
     public Board State;
     public RunAwards Awards;
     public Action<RunAwards> OnAwards;
-    public bool Unanimous => Prep && Seats.Count >= 2 && Seats.Values.All(s => s.Ready && s.Pending == "");
+    public bool Unanimous => Prep && Seats.Count >= 2 && Seats.Values.All(s => !s.Connected || (s.Ready && s.Pending == ""));
     int serial;
 
-    public int Join()
+    public int Join(string identity=null)
     {
+        if(!string.IsNullOrEmpty(identity))
+            foreach(var pair in Seats)
+                if(pair.Value.Identity==identity)
+                {
+                    if(pair.Value.Connected) return 0;
+                    pair.Value.Connected=true;
+                    Reset();
+                    return pair.Key;
+                }
         if (Locked) return 0;
         for (int i = 2; i <= MaxPlayers; i++)
             if (!Seats.ContainsKey(i))
             {
-                Seats.Add(i, new Seat());
+                Seats.Add(i, new Seat { Identity=identity });
                 Reset();
                 return i;
             }
@@ -47,7 +69,10 @@ internal sealed class Room
 
     public void Leave(int id)
     {
-        if (id > 1 && Seats.Remove(id)) Reset();
+        if(id<=1 || !Seats.TryGetValue(id,out var seat)) return;
+        if(!Locked) Seats.Remove(id);
+        else seat.Connected=false;
+        Reset();
     }
 
     public void Reset()
@@ -99,6 +124,7 @@ internal sealed class Room
 
     public void Command(int id, string message)
     {
+        if(!Seats.TryGetValue(id,out var sender) || !sender.Connected) return;
         if (Awards?.Cleared==true && Awards.Points>0 && id>1 &&
             message==$"saved|{Awards.Run}|{Awards.Points}" && Seats.TryGetValue(id,out var guest))
         {
@@ -141,15 +167,17 @@ internal sealed class Room
     public string Snapshot(int id)
     {
         var mine = Seats[id];
-        return string.Join("|", "SK5", id, mine.Revision, Level, Wave, Prep ? 1 : 0, mine.Rack,
-            string.Join(",", Seats.Select(k => k.Key + (k.Value.Ready ? "+" : "-") + k.Value.LastWord)),
-            mine.Pending, mine.Feedback, Resources, Level == "" ? "" : mine.Frame, Outcome, Awards?.Encode() ?? "");
+        return string.Join("|", "SK6", id, mine.Revision, Level, Wave, Prep ? 1 : 0, mine.Rack,
+            string.Join(",", Seats.Select(k => k.Key + (!k.Value.Connected ? "~" : k.Value.Ready ? "+" : "-") + k.Value.LastWord)),
+            mine.Pending, mine.Feedback, Resources, Level == "" ? "" : mine.Frame, Outcome, Awards?.Encode() ?? "", Session);
     }
 
     public int Read(string line)
     {
         var p = line.Split('|');
-        if (p.Length != 14 || p[0] != "SK5") throw new FormatException("Incompatible room");
+        if (p.Length != 15 || p[0] != "SK6") throw new FormatException("Incompatible room");
+        if(!Guid.TryParseExact(p[14],"N",out _)) throw new FormatException("Invalid session");
+        Session=p[14];
         State = p[11].Length == 0 ? null : Board.Decode(p[11]);
         int id = int.Parse(p[1]);
         Level = p[3];
@@ -158,9 +186,9 @@ internal sealed class Room
         Seats.Clear();
         foreach (string row in p[7].Split(','))
         {
-            int sign = row.IndexOfAny(new[] { '+', '-' });
+            int sign = row.IndexOfAny(new[] { '+', '-', '~' });
             if (sign < 1) throw new FormatException();
-            Seats.Add(int.Parse(row.Substring(0, sign)), new Seat { Ready = row[sign] == '+', LastWord = row.Substring(sign+1) });
+            Seats.Add(int.Parse(row.Substring(0, sign)), new Seat { Connected=row[sign]!='~', Ready = row[sign] == '+', LastWord = row.Substring(sign+1) });
         }
         if (!Seats.ContainsKey(id) || !Seats.ContainsKey(1) || Seats.Count > MaxPlayers) throw new FormatException();
         var mine = Seats[id];

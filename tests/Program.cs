@@ -19,6 +19,26 @@ foreach (int players in Enumerable.Range(1, Room.MaxPlayers))
           $"one full clear each preserves solo wood purchasing power for {players}");
 }
 Check(new TeamPrices(4).Price(int.MaxValue) == int.MaxValue, "cost cannot wrap negative");
+string key=Guid.NewGuid().ToString("N");
+Check(SteamInvite.Parse("game.exe "+SteamInvite.Format(76561198000000001,key),out ulong account,out string token) &&
+    account==76561198000000001 && token==key, "Steam cold launch and invite address");
+Check(SteamInvite.Parse("game.exe \""+SteamInvite.Format(76561198000000001,key)+"\"",out _,out _),"quoted Steam startup argument");
+Check(!SteamInvite.Parse("+sharedkingdom5 12."+key,out _,out _) &&
+    !SteamInvite.Parse("+sharedkingdom6 12.bad",out _,out _) &&
+    !SteamInvite.Parse("+sharedkingdom6 0."+key,out _,out _),"old and invalid invites ignored");
+var wire=new SteamWire(true);
+var random=new byte[520000];
+new Random(42).NextBytes(random);
+foreach(string line in new[]{"hello",new string('X',450000),Convert.ToBase64String(random),"."})
+{
+    int received=0,packets=0;
+    SteamWire.Encode(line,packet=>{ packets++; wire.Accept(packet,decoded=>{ if(decoded==line) received++; }); });
+    Check(received==1 && (line.Length<500000 || packets>1),"Steam framing "+line.Length);
+}
+bool oversize=false;
+try { SteamWire.Encode(new string('a',99999),packet=>new SteamWire(false).Accept(packet,_=>{})); }
+catch(System.IO.InvalidDataException){ oversize=true; }
+Check(oversize,"inflated command limit");
 using var host = new Lan();
 host.Host("345678", IPAddress.Loopback);
 var r = host.Room;
@@ -136,7 +156,7 @@ foreach(var peer in new[]{a,b,c})
 Check(BuildAction.Parse("@T,-20,2,0,0",out var target) && target.X==2 &&
     !BuildAction.Parse("@T,-20,3,0,0",out _) && !BuildAction.Parse("@T,-20,1,0,9",out _),"bounded tower targeting");
 bool incompatible=false;
-try { new Room().Read(r.Snapshot(2).Replace("SK5|","SK4|")); } catch(FormatException) { incompatible=true; }
+try { new Room().Read(r.Snapshot(2).Replace("SK6|","SK5|")); } catch(FormatException) { incompatible=true; }
 Check(incompatible,"previous protocol rejected");
 bool truncated=false;
 var packet=Convert.FromBase64String(r.Seats[2].Frame);
@@ -229,12 +249,41 @@ Check(InvalidAward(new RunAwards{Run=1,Level="FORT",Major=true}),"major clear wi
 var nextRun=new AwardReceipt(8,"FORT",10);
 var nextWin=new RunAwards{Run=8,Level="FORT",Cleared=true,Points=10,ScoredWaves=10,Loadout=new[]{"AXE"}};
 Check(nextRun.Apply(nextWin,sinks[0]) && sinks[0].Clears==2 && sinks[0].Points==40,"same word allowed again on a new run");
+string saved=nextRun.Checkpoint(key,3);
+var recovered=AwardReceipt.Restore(saved,key,8,"FORT",out int difficulty);
+Check(recovered!=null && difficulty==3 && recovered.Cleared && !recovered.Apply(nextWin,sinks[0]) &&
+    sinks[0].Points==40,"restarted guest cannot duplicate a clear");
+Check(AwardReceipt.Restore(saved,key,9,"FORT",out _)==null &&
+    AwardReceipt.Restore(saved,"another room",8,"FORT",out _)==null &&
+    AwardReceipt.Restore(saved,key,8,"AXE",out _)==null,"receipt bound to session, run and level");
 r.Awards=null;
+r.Observe("FORT",2,true,"DOCTOR");
 r.Locked=true;
+r.SetRack(4,"FORT");
+r.Seats[4].Frame=board.Encode(new[]{new ItemState{Id=123,Word="axe"}});
+Pump(a,b,c);
+int preDisconnect=c.Room.Seats[4].Revision;
+c.Command("FORT");
+Pump(a,b,c);
+Check(r.Seats[4].Pending=="FORT","pending before disconnect");
+c.Retry();
+Pump(a,b);
+Check(r.Seats.Count==4 && !r.Seats[4].Connected && !b.Room.Seats[4].Connected &&
+    r.Seats[4].Pending=="","reservation clears stale actions");
+Check(Rejected("345678"), "room code alone cannot reclaim another player's seat");
+Check(!r.Snapshot(2).Contains(r.Seats[4].Identity.Substring(4)),"no resume secrets in snapshots");
+host.Command("+");a.Command("+");b.Command("+");Pump(a,b);
+Check(r.Unanimous,"offline player does not stall next wave");
+r.SetRack(4,"CASTLE");
+c.Retry(true);Pump(a,b,c);
+Check(c.Connected && c.Rejoins==1 && c.Me==4 && c.Room.Seats[4].Rack=="CASTLE" &&
+    c.Room.State.Hand.Single().Id==123 && r.Seats[4].Connected && !r.Unanimous,"rejoin with private inventory and current rack");
+r.Command(4,preDisconnect+"|CASTLE");
+Check(r.Seats[4].Pending=="","pre-disconnect request cannot replay");
+c.Command("CASTLE");Pump(a,b,c);
+Check(r.Seats[4].Pending=="CASTLE","rejoined seat can act");
 c.Dispose();
 Pump(a,b);
-Check(r.Seats.Count == 3 && b.Room.Seats.Count == 3, "disconnect reflected on other clients");
-Check(Rejected("345678"), "level locks roster");
 r.Locked=false;
 Check(r.Join()==4 && r.Seats[4].Rack=="", "next guest inherits no tiles");
 foreach(int players in Enumerable.Range(1,4))

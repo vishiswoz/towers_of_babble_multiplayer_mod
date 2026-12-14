@@ -13,12 +13,13 @@ using UnityEngine;
 
 namespace SharedKingdom;
 
-[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.5.0")]
+[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.6.0")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     static Plugin instance;
     readonly Harmony patches = new Harmony("sharedkingdom.coop");
     Lan lan;
+    readonly string lanIdentity=Guid.NewGuid().ToString("N");
     TeamPrices prices;
     GameController pricedLevel;
     WaveManager waves;
@@ -26,7 +27,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     bool visible;
     string address = "127.0.0.1", pin = "", status = "";
     float next;
-    Rect panel = new Rect(0, 52, 340, 340);
+    Rect panel = new Rect(0, 52, 360, 440);
     bool positioned;
     GUIStyle launcher;
     RectTransform card;
@@ -175,13 +176,32 @@ public sealed partial class Plugin : BaseUnityPlugin
 
     void Update()
     {
-        if (lan == null || Time.realtimeSinceStartup < next) return;
+        if (Time.realtimeSinceStartup < next) return;
         next = Time.realtimeSinceStartup + .075f;
         try
         {
+            SteamUpdate();
+            if(lan==null) return;
             if (lan.Hosting) Observe(true);
             else lan.Room.OnAwards = ReceiveAwards;
             lan.Tick();
+            if(lan.Reconnecting) return;
+            if(lan.Rejoins!=observedRejoins)
+            {
+                observedRejoins=lan.Rejoins;
+                waiting=-1;
+                autoPick=null;
+                lastRack=null;
+                if(guestScene && game && lastFrame!=null)
+                {
+                    if(Read<Building>(game,"_moving")) Call(game,"CancelMoveToOrigin");
+                    Call(game,"ReturnPending");
+                    Call(game,"ReturnStaging");
+                }
+                Toast("Reconnected as P"+lan.Me);
+                if(receipt?.Cleared==true && confirmedPoints>0 && lan.Room.Awards?.Run==receipt.Run &&
+                    confirmedPoints==lan.Room.Awards.Points) lan.ConfirmSave(lan.Room.Awards);
+            }
             if (!lan.Hosting) FollowHost();
         }
         catch (Exception error) { Logger.LogError(error); Stop(error.Message); }
@@ -194,6 +214,9 @@ public sealed partial class Plugin : BaseUnityPlugin
         lan?.Dispose();
         lan = null;
         receipt = null;
+        observedRejoins=0;
+        friends=false;
+        inviteKey=null;
         hands.Clear();
         prices = null;
         status = message;
@@ -202,10 +225,17 @@ public sealed partial class Plugin : BaseUnityPlugin
     }
 
     bool quitting;
-    void OnApplicationQuit() => quitting = true;
+    void OnApplicationQuit()
+    {
+        quitting=true;
+        joinRequest?.Dispose();
+        joinRequest=null;
+        Stop("");
+    }
 
     void OnDestroy()
     {
+        joinRequest?.Dispose();
         Stop("");
         patches.UnpatchSelf();
         instance = null;
@@ -229,6 +259,11 @@ public sealed partial class Plugin : BaseUnityPlugin
     {
         if (!visible)
         {
+            if(lan?.Reconnecting==true)
+            {
+                GUI.Box(new Rect((width-400)/2,42,400,36),"Connection lost. Reconnecting…    F8 for options");
+                return;
+            }
             if (LevelContext.InLevel)
             {
                 if (Guest && !string.IsNullOrEmpty(lastFrame?.Choice))
@@ -275,7 +310,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         {
             if (lan == null)
             {
-                GUILayout.Label("Trusted LAN only   /   2–" + Room.MaxPlayers + " players");
+                GUILayout.Label("Shared Kingdom   /   2–" + Room.MaxPlayers + " players");
                 GUILayout.Label("Co-op updates each player's solo save.");
                 GUILayout.Label("The host uses normal online scoring.");
                 GUILayout.Label("Join before picking a word. Build together.", GUILayout.Width(320));
@@ -284,6 +319,18 @@ public sealed partial class Plugin : BaseUnityPlugin
                     GUILayout.Label("Return to the Librarian Card to host or join.");
                     return;
                 }
+                if(SticksAndStones.Net.SteamService.Ready)
+                {
+                    if(GUILayout.Button("Host on Steam",GUILayout.Height(38)))
+                    {
+                        OpenSteam(0,Guid.NewGuid().ToString("N"));
+                        return;
+                    }
+                    GUILayout.Label("Accept a friend's Steam invite to join.");
+                }
+                else GUILayout.Label("Sign in to Steam to use invitations.");
+                if(GUILayout.Button(lanForm?"Hide LAN options":"LAN options")) lanForm=!lanForm;
+                if(!lanForm) return;
                 if (GUILayout.Button("Host on LAN", GUILayout.Height(36)))
                 {
                     var bytes = new byte[4];
@@ -304,18 +351,29 @@ public sealed partial class Plugin : BaseUnityPlugin
                 GUI.enabled = true;
                 if (join)
                 {
-                    lan = new Lan();
+                    lan = new Lan(lanIdentity);
                     lan.Join(address, pin);
                     status = "";
                 }
                 return;
             }
             if (GUILayout.Button("Leave room")) { Stop(""); return; }
+            if(lan.Reconnecting)
+            {
+                GUILayout.Label("Connection lost. Retrying automatically…");
+                if(GUILayout.Button("Reconnect now")) lan.Retry(true);
+                return;
+            }
             if (lan.Me == 0) { GUILayout.Label("Connecting..."); return; }
 
             var room = lan.Room;
-            GUILayout.Label((lan.Hosting ? "Host   /   Code " + pin : "Player " + lan.Me) +
+            GUILayout.Label((lan.Hosting ? (lan.Steam?"Steam host":"Host   /   Code " + pin) : "Player " + lan.Me) +
                 "     •     " + room.Seats.Count + "/" + Room.MaxPlayers);
+            if(lan.Hosting && lan.Steam)
+            {
+                SteamInvites();
+                if(friends) return;
+            }
             if (lan.Hosting)
                 GUILayout.Label(LevelContext.InLevel ? $"Prices {ActivePlayers}×    Ordinary enemies +{25 * (ActivePlayers - 1)}%" :
                     $"Team prices at level start   {room.Seats.Count}×");
@@ -326,15 +384,18 @@ public sealed partial class Plugin : BaseUnityPlugin
             GUILayout.Label("Your rack    " + mine.Rack, GUILayout.Width(320));
             foreach (var pair in room.Seats.OrderBy(k => k.Key))
             {
-            {
                 var seat=pair.Value;
+                if(!seat.Connected)
+                {
+                    GUILayout.Label("P"+pair.Key+"   Disconnected · seat reserved");
+                    continue;
+                }
                 if(lan.Hosting && pair.Key!=1 && room.Awards?.Cleared==true && room.Awards.Points>0)
                 {
                     bool saved=seat.SavedRun==room.Awards.Run && seat.SavedPoints==room.Awards.Points;
                     GUILayout.Label("P"+pair.Key+(saved?"   Solo save confirmed":"   Waiting for solo save"));
                 }
                 else GUILayout.Label("P" + pair.Key + (pair.Value.Ready ? "   Ready   " : "   —   ") + pair.Value.LastWord);
-            }
             }
             if (!room.Prep) return;
             if (mine.Feedback != "") GUILayout.Label(mine.Feedback);

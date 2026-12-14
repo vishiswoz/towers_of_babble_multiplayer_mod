@@ -99,18 +99,46 @@ public sealed partial class Plugin
         a.Points=a.ScoredWaves=(int)Read<long>(__instance,"_scoreRecorded");
     }
 
+    const string CheckpointKey="sharedkingdom_receipt_v6";
+    Difficulty receiptTier;
+
+    bool RestoreProgress(int runId,string level)
+    {
+        var previous=AwardReceipt.Restore(SaveFile.GetString(CheckpointKey,""),
+            lan.Room.Session,runId,level,out int tier);
+        if(previous==null) return false;
+        receipt=previous;
+        receiptTier=(Difficulty)tier;
+        localProgress=new LocalProgress(receiptTier);
+        saveWarning=false;
+        confirmedPoints=0;
+        return true;
+    }
+
+    void Checkpoint(bool flush)
+    {
+        SaveFile.SetString(CheckpointKey,receipt.Checkpoint(lan.Room.Session,(int)receiptTier));
+        if(flush) SaveFile.Save();
+    }
+
     void BindProgress(Board board)
     {
         if(receipt!=null && receipt.Run>=board.Run) return;
-        receipt=new AwardReceipt(board.Run,LevelContext.SeedWord,waves.TotalWaves);
-        localProgress=new LocalProgress(LevelMods.Active.Difficulty);
-        saveWarning=false;
-        confirmedPoints=0;
+        if(!RestoreProgress(board.Run,LevelContext.SeedWord))
+        {
+            receipt=new AwardReceipt(board.Run,LevelContext.SeedWord,waves.TotalWaves);
+            receiptTier=LevelMods.Active.Difficulty;
+            localProgress=new LocalProgress(receiptTier);
+            saveWarning=false;
+            confirmedPoints=0;
+            if(!SaveFile.WriteBlocked && !FreshPlayerMode.Active && !DevVoidTest.Active) Checkpoint(true);
+        }
         ReceiveAwards(lan.Room.Awards);
     }
 
     void ReceiveAwards(RunAwards a)
     {
+        if(receipt==null && a!=null && lan.Room.State==null) RestoreProgress(a.Run,a.Level);
         if(receipt==null || a==null || a.Run!=receipt.Run || a.Level!=receipt.Level ||
             (lan.Room.State!=null && (lan.Room.State.Run!=a.Run || lan.Room.Level!=a.Level))) return;
         if(SaveFile.WriteBlocked || FreshPlayerMode.Active || DevVoidTest.Active)
@@ -122,14 +150,17 @@ public sealed partial class Plugin
         bool cleared=receipt.Cleared;
         try
         {
-            if(!receipt.Apply(a,localProgress)) return;
-            if(receipt.Cleared && (!cleared || a.Points>confirmedPoints))
+            int before=receipt.Points;
+            bool applied=receipt.Apply(a,localProgress);
+            if(applied) Checkpoint(before!=receipt.Points || cleared!=receipt.Cleared);
+            bool confirm=receipt.Cleared && a.Points==receipt.Points && a.Points>confirmedPoints;
+            if(!saveWarning && receipt.Cleared && (!cleared || confirm))
             {
                 SaveFile.Save();
                 if(StaticField<bool>(typeof(SaveFile),"_dirty") || !VerifyLocalClear(a.Level))
                     throw new InvalidOperationException("Local save could not be verified.");
                 if(!cleared) Toast(a.Level+" cleared in your single-player collection.");
-                if(a.Points>0 && !saveWarning)
+                if(confirm && lan.Connected)
                 {
                     confirmedPoints=a.Points;
                     lan.ConfirmSave(a);
