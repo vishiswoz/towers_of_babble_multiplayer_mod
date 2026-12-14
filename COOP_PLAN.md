@@ -9,7 +9,7 @@
 - Everyone earns **the completed word** in their existing single-player collection upon victory. Existing solo unlocks remain available. No separate progression track, extra word or duplicate credit. Normal solo play remains unchanged.
 - Keep the normal preparation and combat cycle. Preserve the ready check and automatic wave chains. Host authority resolves conflicts between simultaneous actions.
 
-These are target rules. Version 0.4.0 uses the original native level for everyone. Each guest has a personal rack and inventory and places directly. Prices multiply by player count and each guest adds 25% more ordinary enemies. The host sends applied upgrades, draft summaries, quest status, relics, combat modifiers, targeting and match statistics to guests. Guest progression, preference voting, reconnects and visual parity for every effect are still open. The layouts below are research options only.
+These are target rules. Version 0.5.0 uses the original native level for everyone. Each guest has a personal rack and inventory and places directly. Prices multiply by player count and each guest adds 25% more ordinary enemies. The host sends applied upgrades, draft summaries, quest status, relics, combat modifiers, targeting and match statistics to guests. Each connected guest records the clear, discoveries, eligible mastery and rank progress in the local solo save. The host can check guest save confirmations in F8. Preference voting, reconnects and visual parity for every effect are still open. The layouts below are research options only.
 
 ## Map feasibility
 

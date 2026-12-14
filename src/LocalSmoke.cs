@@ -61,7 +61,7 @@ public sealed partial class Plugin
             SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
         }
         yield return new WaitForSecondsRealtime(1);
-        sandbox?.UnpatchSelf();
+        // Keep the temporary save redirects until the game process exits.
         visible=false;
         Logger.LogInfo("SMOKE FINISHED");
         Application.Quit();
@@ -70,11 +70,7 @@ public sealed partial class Plugin
     IEnumerator Smoke()
     {
         Logger.LogInfo("SMOKE entering test");
-        sandbox=new Harmony("sharedkingdom.tests");
-        foreach(var path in new[]{"SticksAndStones.Net.LeaderboardClient:StartRun","SticksAndStones.Meta.PlayHistory:Record",
-            "SticksAndStones.Net.SteamAchievements:OnWordFormed","SticksAndStones.Build.KnownWords:Add",
-            "SticksAndStones.Meta.SemanticLog:Record","SticksAndStones.Sim.WaveManager:SubmitScore","SticksAndStones.Sim.WaveManager:OnAbandonRun"})
-            sandbox.Patch(AccessTools.Method(path),prefix:new HarmonyMethod(typeof(Plugin),nameof(NoTestWrites)));
+        SandboxSaves();
         lan=new Lan(); lan.Host("314159",System.Net.IPAddress.Loopback);
         probe=new Lan(); probe.Join("127.0.0.1","314159");
         while(probe.Me==0){probe.Tick();yield return null;}
@@ -217,7 +213,27 @@ public sealed partial class Plugin
         var combat=probe.Room.State;
         if(probe.Room.Prep || combat.Enemies.Count==0 || !combat.Buildings.Single().Locked) throw new Exception("start wave");
         Logger.LogInfo("SMOKE captured native wave with "+combat.Enemies.Count+" enemies");
+        int totalWaves=waves.TotalWaves;
+        var tier=LevelMods.Active.Difficulty;
+        var planning=RunAwards.Decode(probe.Room.Awards.Encode());
+        if(planning.Cleared || !planning.Words.Contains("FORT")) throw new Exception("pre-victory progress");
+        if(!(bool)Call(waves,"DevWinLevel")) throw new Exception("advance final wave");
+        for(int i=0;i<400 && (probe.Room.Awards.Points==0 || probe.Room.State!=null);i++)
+        {probe.Tick();yield return new WaitForSecondsRealtime(.025f);}
+        var won=probe.Room.Awards;
+        if(!won.Cleared || won.Points==0 || probe.Room.State!=null) throw new Exception("victory sync "+won.Cleared+" "+won.Points+" "+waves.GameOver);
+        foreach(var peer in spectators)
+            if(peer.Room.Awards?.Points!=won.Points || !peer.Room.Awards.Cleared) throw new Exception("other guest clear");
+        VerifyDisk("host",10+won.Points);
+        Time.timeScale=1;
+        TestProfile("guest");
         var swapped=lan;lan=probe;probe=swapped;
+        swapped.Room.Awards=planning;
+        swapped.Room.Observe("CASTLE",1,true,before);
+        swapped.Room.SetRack(2,guestTiles);
+        swapped.Room.Outcome="";
+        lan.Room.Level="CASTLE";
+        lan.Room.Awards=planning;
         swapped.Room.Prep=true;
         lan.Room.Prep=true;
         lan.Room.State=snapshot;
@@ -277,6 +293,44 @@ public sealed partial class Plugin
         for(int i=0;i<12;i++){swapped.Tick();yield return new WaitForSecondsRealtime(.025f);}
         if(actors.Count!=0 || WaveState.Combat || replica.Locked) throw new Exception("return to prep");
         Logger.LogInfo("SMOKE native combat and return to prep OK");
+        if(MetaProgress.IsUnlocked("CASTLE") || PlayerRank.RankPoints!=73) throw new Exception("premature credit");
+        swapped.Room.Awards=won;
+        swapped.Room.Outcome="Victory on CASTLE";
+        swapped.Room.Observe("",0,false,"");
+        for(int i=0;i<24;i++){swapped.Tick();yield return new WaitForSecondsRealtime(.025f);}
+        if(guestScene || saveWarning || !receipt.Cleared) throw new Exception("guest missing victory");
+        VerifyDisk("guest",73+won.Points);
+        foreach(var peer in spectators)
+        {
+            string name="guest"+peer.Me;
+            TestProfile(name);
+            var guestReceipt=new AwardReceipt(snapshot.Run,"CASTLE",totalWaves);
+            var sink=new LocalProgress(tier);
+            var result=peer.Room.Awards;
+            if(!guestReceipt.Apply(result,sink) || guestReceipt.Apply(result,sink) ||
+                !VerifyLocalClear("CASTLE")) throw new Exception("guest verification "+name);
+            VerifyDisk(name,StartingPoints(name)+won.Points);
+            peer.ConfirmSave(result);
+        }
+        for(int i=0;i<8;i++){swapped.Tick();yield return new WaitForSecondsRealtime(.025f);}
+        foreach(var pair in swapped.Room.Seats)
+            if(pair.Key!=1 && (pair.Value.SavedRun!=snapshot.Run || pair.Value.SavedPoints!=won.Points))
+                throw new Exception("missing save confirmation "+pair.Key);
+        Logger.LogInfo("SMOKE verified "+(swapped.Room.Seats.Count-1)+" guest save confirmations");
+        Logger.LogInfo("SMOKE repeated victory, private saves and solo reload OK");
+        TestProfile("new");
+        if(PlayerRank.Rank!=0 || PlayerRank.RankPoints!=0) throw new Exception("initial rank");
+        var rookie=new AwardReceipt(snapshot.Run,"CASTLE",totalWaves);
+        var starter=new LocalProgress(tier);
+        if(!rookie.Apply(won,starter) || !VerifyLocalClear("CASTLE") ||
+            (PlayerRank.Rank==0 && !PlayerRank.CountedThisRank("CASTLE")))
+            throw new Exception("new player clear");
+        var rank=PlayerRank.Rank;
+        VerifyDisk("new",PlayerRank.RankPoints);
+        AccessTools.Field(typeof(PlayerRank),"_rank").SetValue(null,-1);
+        if(PlayerRank.Rank!=rank || (rank==0 && !PlayerRank.CountedThisRank("CASTLE")))
+            throw new Exception("rank reload");
+        Logger.LogInfo("SMOKE new player rank and clear persisted");
         Logger.LogInfo("SMOKE PASSED");
     }
 

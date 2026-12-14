@@ -136,7 +136,7 @@ foreach(var peer in new[]{a,b,c})
 Check(BuildAction.Parse("@T,-20,2,0,0",out var target) && target.X==2 &&
     !BuildAction.Parse("@T,-20,3,0,0",out _) && !BuildAction.Parse("@T,-20,1,0,9",out _),"bounded tower targeting");
 bool incompatible=false;
-try { new Room().Read(r.Snapshot(2).Replace("SK4|","SK3|")); } catch(FormatException) { incompatible=true; }
+try { new Room().Read(r.Snapshot(2).Replace("SK5|","SK4|")); } catch(FormatException) { incompatible=true; }
 Check(incompatible,"previous protocol rejected");
 bool truncated=false;
 var packet=Convert.FromBase64String(r.Seats[2].Frame);
@@ -179,6 +179,57 @@ Check(a.Room.State.Enemies.Count==0 && b.Room.State.Buildings.Count==0,"removals
 r.Observe("FORT", 1, false, "AXE");
 r.Command(2,r.Seats[2].Revision+"|AXE");
 Check(r.Seats[2].Pending == "", "combat blocks proposals");
+var sinks=new[]{new TestProgress(),new TestProgress(),new TestProgress()};
+foreach(var peer in new[]{a,b,c})
+{
+    var receipt=new AwardReceipt(7,"FORT",10);
+    var sink=sinks[peer.Me-2];
+    peer.Room.OnAwards=awards=>receipt.Apply(awards,sink);
+}
+r.Awards=new RunAwards {Run=7,Level="FORT",Loadout=new[]{"AXE"},Kills=2};
+r.Awards.Words.Add("AXE");
+Pump(a,b,c);
+Check(sinks.All(s=>s.Words==1 && s.TotalKills==2 && s.Clears==0 && s.Points==0),"discoveries before victory without early clear");
+r.Awards.Cleared=true;
+r.Awards.Major=true;
+r.Awards.Kills=4;
+Pump(a,b,c);
+Check(sinks.All(s=>s.Clears==1 && s.Major && s.TotalKills==4 && s.Points==0),"all guest clears before delayed score");
+r.Awards.ScoredWaves=10;
+r.Awards.Nodes=3;
+r.Awards.Points=25;
+r.Observe("",0,false,"");
+Pump(a,b,c);
+Check(sinks.All(s=>s.Clears==1 && s.Points==25 && s.Words==1 && s.Loadout=="AXE"),"final progress without a board and replay protection");
+r.Command(2,"saved|6|25");
+r.Command(3,"saved|7|24");
+Check(r.Seats[2].SavedRun==0 && r.Seats[3].SavedRun==0,"stale confirmations ignored");
+foreach(var peer in new[]{a,b,c}) peer.ConfirmSave(peer.Room.Awards);
+Pump(a,b,c);
+Check(r.Seats.Skip(1).All(p=>p.Value.SavedRun==7 && p.Value.SavedPoints==25),"guest save confirmations reach host outside preparation");
+r.Awards.ScoredWaves=12; r.Awards.Endless=2; r.Awards.Points=30;
+Pump(a,b,c);
+Check(sinks.All(s=>s.Points==30 && s.Clears==1 && s.Extra==2),"endless awards only the additional points");
+var loss=new TestProgress();
+var lossReceipt=new AwardReceipt(9,"FORT",10);
+Check(!lossReceipt.Apply(r.Awards,loss),"stale run ignored");
+var lost=new RunAwards {Run=9,Level="FORT",Points=6,ScoredWaves=6};
+Check(lossReceipt.Apply(lost,loss) && !lossReceipt.Apply(lost,loss) && loss.Points==6 && loss.Clears==0,
+    "defeat only earns completed waves once");
+lost.Level="CASTLE"; lost.Cleared=true;
+Check(!lossReceipt.Apply(lost,loss),"different level ignored");
+bool InvalidAward(RunAwards result)
+{
+    try { RunAwards.Decode(result.Encode()); return false; }
+    catch(System.IO.InvalidDataException) { return true; }
+}
+Check(InvalidAward(new RunAwards{Run=1,Level="FORT",Cleared=true,Points=1000,ScoredWaves=10}),"unearned score rejected");
+Check(InvalidAward(new RunAwards{Run=1,Level="FORT,AXE",Cleared=true}),"invalid unlock name rejected");
+Check(InvalidAward(new RunAwards{Run=1,Level="FORT",Major=true}),"major clear without victory rejected");
+var nextRun=new AwardReceipt(8,"FORT",10);
+var nextWin=new RunAwards{Run=8,Level="FORT",Cleared=true,Points=10,ScoredWaves=10,Loadout=new[]{"AXE"}};
+Check(nextRun.Apply(nextWin,sinks[0]) && sinks[0].Clears==2 && sinks[0].Points==40,"same word allowed again on a new run");
+r.Awards=null;
 r.Locked=true;
 c.Dispose();
 Pump(a,b);
@@ -227,3 +278,15 @@ hand.SyncCapacity(game);
 Check(hand.Tiles.Length==2 && string.Concat(game.StagedLetters)=="D" && string.Concat(game.RackTiles)=="OCTOR","shared upgrade draws only new capacity and preserves host staging");
 hand.NextRound(game);
 Check(hand.Tiles.Length==8 && game.HostStateOk,"wave refill to upgraded capacity");
+
+sealed class TestProgress : IProgressSink
+{
+    public int Words,Points,Clears,TotalKills,Extra;
+    public string Loadout="";
+    public bool Major;
+    public void Discover(string word) => Words++;
+    public void Kills(int count) => TotalKills+=count;
+    public void Clear(RunAwards result) { Clears++; Major=result.Major; Loadout=result.Loadout.Single(); }
+    public void Score(RunAwards result,int delta) => Points+=delta;
+    public void Endless(int waves) => Extra=waves;
+}

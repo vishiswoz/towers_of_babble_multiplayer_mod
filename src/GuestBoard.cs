@@ -45,7 +45,7 @@ public sealed partial class Plugin
         var b = room.State;
         if (b == null)
         {
-            if (guestScene) { status = room.Outcome; ExitGuest(); visible = true; }
+            if (guestScene) { status = ResultMessage(room.Outcome); ExitGuest(); visible = true; }
             return;
         }
         if (!guestScene || b.Run != sceneRun)
@@ -114,6 +114,7 @@ public sealed partial class Plugin
                 Call(chrome,"SyncTargetButtons");
             SyncEnemies(b);
             lastFrame = b;
+            BindProgress(b);
         }
         finally { applying = false; }
     }

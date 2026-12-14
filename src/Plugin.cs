@@ -13,7 +13,7 @@ using UnityEngine;
 
 namespace SharedKingdom;
 
-[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.4.0")]
+[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.5.0")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     static Plugin instance;
@@ -56,6 +56,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     {
         instance = this;
         PatchCoop();
+        PatchProgress();
         patches.Patch(AccessTools.Method(typeof(VoidScreenUI), "Start"),
             postfix: new HarmonyMethod(typeof(Plugin), nameof(LocateCard)));
         patches.Patch(AccessTools.Method(typeof(WaveManager), "StartWave"),
@@ -85,6 +86,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             ? new TeamPrices(p.lan.Room.Seats.Count) : null;
         if (p.lan?.Hosting == true)
         {
+            if (p.prices?.Multiplier>1) p.StartAwards();
             p.lan.Room.Locked = LevelContext.InLevel;
             p.lan.Room.Reset();
         }
@@ -178,6 +180,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         try
         {
             if (lan.Hosting) Observe(true);
+            else lan.Room.OnAwards = ReceiveAwards;
             lan.Tick();
             if (!lan.Hosting) FollowHost();
         }
@@ -190,6 +193,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         ResetWorld();
         lan?.Dispose();
         lan = null;
+        receipt = null;
         hands.Clear();
         prices = null;
         status = message;
@@ -272,7 +276,8 @@ public sealed partial class Plugin : BaseUnityPlugin
             if (lan == null)
             {
                 GUILayout.Label("Trusted LAN only   /   2–" + Room.MaxPlayers + " players");
-                GUILayout.Label("Host uses the normal save and online scoring.");
+                GUILayout.Label("Co-op updates each player's solo save.");
+                GUILayout.Label("The host uses normal online scoring.");
                 GUILayout.Label("Join before picking a word. Build together.", GUILayout.Width(320));
                 if (LevelContext.InLevel)
                 {
@@ -321,7 +326,15 @@ public sealed partial class Plugin : BaseUnityPlugin
             GUILayout.Label("Your rack    " + mine.Rack, GUILayout.Width(320));
             foreach (var pair in room.Seats.OrderBy(k => k.Key))
             {
-                GUILayout.Label("P" + pair.Key + (pair.Value.Ready ? "   Ready   " : "   —   ") + pair.Value.LastWord);
+            {
+                var seat=pair.Value;
+                if(lan.Hosting && pair.Key!=1 && room.Awards?.Cleared==true && room.Awards.Points>0)
+                {
+                    bool saved=seat.SavedRun==room.Awards.Run && seat.SavedPoints==room.Awards.Points;
+                    GUILayout.Label("P"+pair.Key+(saved?"   Solo save confirmed":"   Waiting for solo save"));
+                }
+                else GUILayout.Label("P" + pair.Key + (pair.Value.Ready ? "   Ready   " : "   —   ") + pair.Value.LastWord);
+            }
             }
             if (!room.Prep) return;
             if (mine.Feedback != "") GUILayout.Label(mine.Feedback);

@@ -86,6 +86,11 @@ internal sealed class Lan : IDisposable
         connecting = peer.Client.ConnectAsync(IPAddress.Parse(address), Port);
     }
 
+    public void ConfirmSave(RunAwards a)
+    {
+        if(!Hosting && Me>1) peers[0].Send($"saved|{a.Run}|{a.Points}");
+    }
+
     public void Command(string action)
     {
         var line = Room.Seats[Me].Revision + "|" + action;
@@ -107,7 +112,7 @@ internal sealed class Lan : IDisposable
                 }
                 connecting.GetAwaiter().GetResult();
                 connecting = null;
-                peer.Send("SK4|" + code);
+                peer.Send("SK5|" + code);
             }
             peer.Receive(line => Me = Room.Read(line));
             if (Me != 0) peer.Send(".");
@@ -127,7 +132,7 @@ internal sealed class Lan : IDisposable
                 peer.Receive(line =>
                 {
                     if (peer.Id != 0) Room.Command(peer.Id, line);
-                    else if (line == "SK4|" + code && (peer.Id = Room.Join()) > 0) return;
+                    else if (line == "SK5|" + code && (peer.Id = Room.Join()) > 0) return;
                     else throw new FormatException();
                 });
                 if (peer.Id != 0) peer.Snapshot(Room.Snapshot(peer.Id));

@@ -8,6 +8,7 @@ internal sealed class Seat
 {
     public bool Ready;
     public int Revision;
+    public int SavedRun, SavedPoints;
     public string Rack = "";
     public string Pending = "";
     public string LastWord = "";
@@ -26,6 +27,8 @@ internal sealed class Room
     public string Resources = "";
     public string Outcome = "";
     public Board State;
+    public RunAwards Awards;
+    public Action<RunAwards> OnAwards;
     public bool Unanimous => Prep && Seats.Count >= 2 && Seats.Values.All(s => s.Ready && s.Pending == "");
     int serial;
 
@@ -96,6 +99,13 @@ internal sealed class Room
 
     public void Command(int id, string message)
     {
+        if (Awards?.Cleared==true && Awards.Points>0 && id>1 &&
+            message==$"saved|{Awards.Run}|{Awards.Points}" && Seats.TryGetValue(id,out var guest))
+        {
+            guest.SavedRun=Awards.Run;
+            guest.SavedPoints=Awards.Points;
+            return;
+        }
         var p = message.Split('|');
         if (!Prep || p.Length != 2 || !Seats.TryGetValue(id, out var s) ||
             p[0] != s.Revision.ToString() || s.Pending != "") return;
@@ -131,15 +141,15 @@ internal sealed class Room
     public string Snapshot(int id)
     {
         var mine = Seats[id];
-        return string.Join("|", "SK4", id, mine.Revision, Level, Wave, Prep ? 1 : 0, mine.Rack,
+        return string.Join("|", "SK5", id, mine.Revision, Level, Wave, Prep ? 1 : 0, mine.Rack,
             string.Join(",", Seats.Select(k => k.Key + (k.Value.Ready ? "+" : "-") + k.Value.LastWord)),
-            mine.Pending, mine.Feedback, Resources, Level == "" ? "" : mine.Frame, Outcome);
+            mine.Pending, mine.Feedback, Resources, Level == "" ? "" : mine.Frame, Outcome, Awards?.Encode() ?? "");
     }
 
     public int Read(string line)
     {
         var p = line.Split('|');
-        if (p.Length != 13 || p[0] != "SK4") throw new FormatException("Incompatible room");
+        if (p.Length != 14 || p[0] != "SK5") throw new FormatException("Incompatible room");
         State = p[11].Length == 0 ? null : Board.Decode(p[11]);
         int id = int.Parse(p[1]);
         Level = p[3];
@@ -160,6 +170,8 @@ internal sealed class Room
         mine.Feedback = p[9];
         Resources = p[10];
         Outcome = p[12];
+        Awards = p[13].Length==0 ? null : RunAwards.Decode(p[13]);
+        if(Awards!=null) OnAwards?.Invoke(Awards);
         return id;
     }
 }
