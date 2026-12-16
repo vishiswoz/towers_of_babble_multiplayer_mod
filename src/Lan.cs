@@ -35,6 +35,7 @@ internal sealed class Lan : IDisposable
     public bool Reconnecting { get; private set; }
     public int Rejoins { get; private set; }
     public bool Connected => Me!=0 && !Reconnecting;
+    public Action<string> Trace { get; set; }
     readonly List<Peer> peers=new List<Peer>();
     readonly string secret=Guid.NewGuid().ToString("N");
     TcpListener listener;
@@ -55,9 +56,10 @@ internal sealed class Lan : IDisposable
         public Peer(IChannel link) { Link=link; }
         public void Receive(Action<string> handle)
         {
-            if((DateTime.UtcNow-last).TotalSeconds>(Id==0?24:15)) throw new TimeoutException("Room timed out");
-            if(!Link.Ready) return;
-            Link.Receive(line=>{ last=DateTime.UtcNow; handle(line); });
+            // Unity may block the main thread during scene loading. Drain any
+            // messages queued while loading before declaring the peer idle.
+            if(Link.Ready) Link.Receive(line=>{ last=DateTime.UtcNow; handle(line); });
+            if((DateTime.UtcNow-last).TotalSeconds>(Id==0?24:30)) throw new TimeoutException("Room timed out");
         }
         public void Dispose()=>Link.Dispose();
     }
@@ -170,6 +172,9 @@ internal sealed class Lan : IDisposable
     }
 
     public void ConfirmSave(RunAwards a)=>Send($"saved|{a.Run}|{a.Points}");
+    public void Pick(string[] words,string[] mastered=null) =>
+        Send($"pick|{Room.Selection}|"+(words==null ? "-" : string.Join(",",words))+"|"+string.Join(",",mastered??Array.Empty<string>()));
+    public void ConfirmLoaded(int run)=>Send("loaded|"+run);
 
     public string Pointer { get; set; }=".";
 
@@ -211,12 +216,17 @@ internal sealed class Lan : IDisposable
         var peer=peers[0];
         if(!hello && peer.Link.Ready)
         {
-            peer.Link.Send("SK7|"+code+"|"+secret+"|"+(Me==0?"":Room.Session));
+            peer.Link.Send("SK8|"+code+"|"+secret+"|"+(Me==0?"":Room.Session));
             hello=true;
+            Trace?.Invoke("Room handshake sent.");
         }
         peer.Receive(line=>
         {
+            int? previousRun=Room.State?.Run;
             int id=Room.Read(line);
+            if(peer.Id==0) Trace?.Invoke("Received first room snapshot as P"+id+".");
+            if(Room.State!=null && Room.State.Run!=previousRun)
+                Trace?.Invoke("Received board for run "+Room.State.Run+" as P"+id+".");
             if(Reconnecting) Rejoins++;
             Reconnecting=false;
             peer.Id=Me=id;
@@ -227,7 +237,7 @@ internal sealed class Lan : IDisposable
     int Admit(Peer peer,string line)
     {
         var f=line.Split('|');
-        if(f.Length!=4 || f[0]!="SK7" || f[1]!=code || !Guid.TryParseExact(f[2],"N",out _) ||
+        if(f.Length!=4 || f[0]!="SK8" || f[1]!=code || !Guid.TryParseExact(f[2],"N",out _) ||
             (f[3]!="" && f[3]!=Room.Session)) return 0;
         // Steam identifies the connection. Never trust a Steam ID in a packet.
         if(Steam && peer.Link.Account==0) return 0;
@@ -239,7 +249,11 @@ internal sealed class Lan : IDisposable
         if(!Hosting)
         {
             try { ClientTick(); }
-            catch(Exception e) when(Me>1 && NetworkError(e)) { Retry(); }
+            catch(Exception e) when(Me>1 && NetworkError(e))
+            {
+                Trace?.Invoke("Lost connection to room. Retrying. "+e.Message);
+                Retry();
+            }
             return;
         }
         IChannel incoming=Steam ? steam.Accept() :
@@ -256,13 +270,28 @@ internal sealed class Lan : IDisposable
             {
                 peer.Receive(line=>
                 {
-                    if(peer.Id!=0) Room.Command(peer.Id,line);
-                    else if((peer.Id=Admit(peer,line))==0) throw new FormatException();
+                    if(peer.Id!=0)
+                    {
+                        var seat=Room.Seats[peer.Id];
+                        int previous=seat.LoadedRun;
+                        bool picked=seat.Picked;
+                        Room.Command(peer.Id,line);
+                        if(picked!=seat.Picked)
+                            Trace?.Invoke($"P{peer.Id} {(seat.Picked ? "confirmed" : "reopened")} tower selection for {Room.Preview}.");
+                        if(seat.LoadedRun!=previous)
+                            Trace?.Invoke("P"+peer.Id+" loaded run "+seat.LoadedRun+".");
+                    }
+                    else if((peer.Id=Admit(peer,line))==0)
+                        throw new FormatException("Room handshake refused.");
+                    else Trace?.Invoke("Room handshake accepted for P"+peer.Id+".");
                 });
                 if(peer.Id!=0) peer.Link.Snapshot(Room.Snapshot(peer.Id));
             }
-            catch(Exception)
+            catch(Exception error)
             {
+                string reason=NetworkError(error) ? error.Message : error.GetType().Name;
+                Trace?.Invoke((peer.Id==0 ? "Handshake failed" : "Lost P"+peer.Id)+
+                    " (locked="+Room.Locked+", seats="+Room.Seats.Count+"). "+reason);
                 Room.Leave(peer.Id);
                 peer.Dispose();
                 peers.RemoveAt(i);

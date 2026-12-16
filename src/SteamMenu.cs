@@ -9,11 +9,28 @@ namespace SharedKingdom;
 public sealed partial class Plugin
 {
     Callback<GameRichPresenceJoinRequested_t> joinRequest;
+    Callback<NewUrlLaunchParameters_t> launchRequest;
     string inviteKey, pendingKey;
     ulong pendingHost;
     bool lanForm, friends;
     Vector2 friendScroll;
     int observedRejoins;
+    string invitedIdentity;
+    const string InviteSent="Invitation sent. Wait for your friend to appear in the room before choosing a level.";
+    static bool InSteamTutorial=>FirstTimeExperienceUI.Active && !FirstTimeExperienceUI.TutorialDone;
+
+    void DisposeInvites()
+    {
+        joinRequest?.Dispose();
+        joinRequest=null;
+        launchRequest?.Dispose();
+        launchRequest=null;
+    }
+
+    void ReadSteamLaunch()
+    {
+        if(SteamApps.GetLaunchCommandLine(out string cmd,2048)>0) QueueInvite(cmd,0);
+    }
 
     void SteamUpdate()
     {
@@ -22,11 +39,18 @@ public sealed partial class Plugin
         {
             joinRequest=Callback<GameRichPresenceJoinRequested_t>.Create(e=>
                 QueueInvite(e.m_rgchConnect,e.m_steamIDFriend.m_SteamID));
+            launchRequest=Callback<NewUrlLaunchParameters_t>.Create(_=>ReadSteamLaunch());
             QueueInvite(Environment.CommandLine,0);
-            if(pendingHost==0 && SteamApps.GetLaunchCommandLine(out string cmd,2048)>0)
-                QueueInvite(cmd,0);
+            if(pendingHost==0) ReadSteamLaunch();
         }
-        if(pendingHost==0 || IntroCinematic.Active || LevelContext.InLevel || lan!=null) return;
+        if(lan!=null)
+        {
+            if(status==InviteSent)
+                foreach(var seat in lan.Room.Seats.Values)
+                    if(seat.Connected && seat.Identity==invitedIdentity) { status=""; break; }
+            return;
+        }
+        if(pendingHost==0 || IntroCinematic.Active || InSteamTutorial || LevelContext.InLevel) return;
         ulong user=pendingHost;
         pendingHost=0;
         if(SteamFriends.GetFriendRelationship(new CSteamID(user))!=EFriendRelationship.k_EFriendRelationshipFriend)
@@ -41,13 +65,32 @@ public sealed partial class Plugin
     void QueueInvite(string text,ulong sender)
     {
         if(!SteamInvite.Parse(text,out ulong user,out string key) || user==SteamService.SteamId64 ||
-            (sender!=0 && sender!=user) || !new CSteamID(user).IsValid()) return;
-        if(lan!=null || (LevelContext.InLevel && !IntroCinematic.Active))
+            (sender!=0 && sender!=user) || !new CSteamID(user).IsValid())
         {
-            if(lan?.Reconnecting==true && lan.Steam && key==inviteKey) lan.Retry(true);
-            else Toast("Leave the current room or level before accepting a new invite.");
+            if(sender!=0)
+            {
+                Logger.LogWarning("Ignored invalid or incompatible Steam invitation.");
+                if(lan==null)
+                {
+                    visible=true;
+                    status="Incompatible invitation. Update both players to Shared Kingdom 0.7.1.";
+                }
+            }
             return;
         }
+        if(lan!=null || (LevelContext.InLevel && !IntroCinematic.Active && !InSteamTutorial))
+        {
+            if(lan?.Steam==true && !lan.Hosting && key==inviteKey)
+            {
+                if(lan.Reconnecting) lan.Retry(true);
+                return;
+            }
+            Logger.LogInfo("Steam invitation received while already in a room or level.");
+            if(LevelContext.InLevel) Toast("Leave the current room or level before accepting a new invite.");
+            else { visible=true; status="Leave this room before accepting a new invite."; }
+            return;
+        }
+        Logger.LogInfo("Steam invitation received. Waiting for the main menu.");
         pendingHost=user;
         pendingKey=key;
     }
@@ -58,8 +101,9 @@ public sealed partial class Plugin
         visible=true;
         status="";
         friends=false;
-        lan=new Lan();
-        lan.OpenSteam(new SteamLink(user),key);
+        lan=new Lan { Trace=message=>Logger.LogInfo(message) };
+        lan.OpenSteam(new SteamLink(user,lan.Trace),key);
+        Logger.LogInfo(user==0?"Steam room listening.":"Connecting to invited Steam room.");
     }
 
     void SteamInvites()
@@ -82,7 +126,15 @@ public sealed partial class Plugin
                 if(SteamFriends.GetFriendPersonaState(id)==EPersonaState.k_EPersonaStateOffline) continue;
                 shown++;
                 if(!GUILayout.Button("Invite   "+SteamFriends.GetFriendPersonaName(id))) continue;
-                status=SteamFriends.InviteUserToGame(id,connect)?"Steam invitation sent.":"Steam couldn't send the invitation.";
+                if(SteamFriends.InviteUserToGame(id,connect))
+                {
+                    invitedIdentity="steam:"+id.m_SteamID;
+                    status=InviteSent;
+                    Logger.LogInfo("Steam invitation sent. Awaiting connection.");
+                    friends=false;
+                    return;
+                }
+                status="Steam couldn't send the invitation.";
             }
             if(shown==0) GUILayout.Label("No friends online.");
         }

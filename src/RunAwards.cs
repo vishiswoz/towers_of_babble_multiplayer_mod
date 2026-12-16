@@ -16,14 +16,15 @@ internal sealed class RunAwards
     public readonly List<string> Words=new List<string>();
     public const int MaxWords=4096;
 
-    public string Encode()
+    public string Encode(string[] personal=null)
     {
         using var stream=new MemoryStream();
         using var w=new BinaryWriter(stream);
         w.Write(Run); w.Write(Level); w.Write(Cleared); w.Write(Major);
         w.Write(Points); w.Write(ScoredWaves); w.Write(Nodes); w.Write(Kills); w.Write(Endless);
-        w.Write(Loadout.Length);
-        foreach(string word in Loadout) w.Write(word);
+        var chosen=personal ?? Loadout;
+        w.Write(chosen.Length);
+        foreach(string word in chosen) w.Write(word);
         w.Write(Words.Count);
         foreach(string word in Words) w.Write(word);
         return Convert.ToBase64String(stream.ToArray());

@@ -13,7 +13,7 @@ using UnityEngine;
 
 namespace SharedKingdom;
 
-[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.7.0")]
+[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.7.1")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     static Plugin instance;
@@ -56,6 +56,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     void Awake()
     {
         instance = this;
+        PatchLobby();
         PatchCoop();
         PatchProgress();
         PatchTeamPlay();
@@ -145,7 +146,8 @@ public sealed partial class Plugin : BaseUnityPlugin
 
     void Observe(bool process = false)
     {
-        lan.Room.Locked = LevelContext.InLevel;
+        ObserveLobby();
+        lan.Room.Locked = LevelContext.InLevel || (meta && Read<bool>(meta,"_launching"));
         if (!LevelContext.InLevel)
         {
             hands.Clear();
@@ -166,13 +168,21 @@ public sealed partial class Plugin : BaseUnityPlugin
             UpdateResults(lan.Room.Team);
         if (!game || !waves || !game.RackReady || waves.GameOver)
         {
-            lan.Room.Observe("", 0, false, "");
+            lan.Room.Observe(waves && waves.GameOver ? "" : LevelContext.SeedWord ?? "", 0, false, "");
             return;
         }
         lan.Room.Observe(LevelContext.SeedWord ?? "", waves.DisplayWave, waves.InPrep,
             new string(game.RackTiles.ToArray()).ToUpperInvariant());
         SyncGuests(process);
-        if (process && hands.Count > 0) PublishBoard();
+        if (process && hands.Count > 0)
+        {
+            PublishBoard();
+            if(publishedRun != run)
+            {
+                publishedRun=run;
+                Logger.LogInfo($"Publishing {LevelContext.SeedWord} run {run} for {hands.Count} guests.");
+            }
+        }
         var store = game.Store;
         lan.Room.Resources = $"Wood {store.Get("wood")}    Ore {store.Get("ore")}    Crystal {store.Get("crystal")}";
     }
@@ -206,13 +216,27 @@ public sealed partial class Plugin : BaseUnityPlugin
                 if(receipt?.Cleared==true && confirmedPoints>0 && lan.Room.Awards?.Run==receipt.Run &&
                     confirmedPoints==lan.Room.Awards.Points) lan.ConfirmSave(lan.Room.Awards);
             }
-            if (!lan.Hosting) FollowHost();
+            if (!lan.Hosting && lan.Connected)
+            {
+                FollowPreview();
+                FollowHost();
+                if (lan != null && lastFrame != null && (ackRun != lastFrame.Run || ackRejoin != lan.Rejoins))
+                {
+                    ackRun=lastFrame.Run;
+                    ackRejoin=lan.Rejoins;
+                    lan.ConfirmLoaded(ackRun);
+                    Logger.LogInfo($"P{lan.Me} applied {lan.Room.Level} run {ackRun}, inventory {lastFrame.Hand.Count}, rack {lan.Room.Seats[lan.Me].Rack.Length}.");
+                }
+            }
         }
         catch (Exception error) { Logger.LogError(error); Stop(error.Message); }
     }
 
     void Stop(string message)
     {
+        if (!quitting && mirrored) ClosePreview();
+        mirrored=false;
+        ackRun=publishedRun=0;
         if (guestScene && !quitting) ExitGuest();
         ResetWorld();
         lan?.Dispose();
@@ -234,14 +258,13 @@ public sealed partial class Plugin : BaseUnityPlugin
     void OnApplicationQuit()
     {
         quitting=true;
-        joinRequest?.Dispose();
-        joinRequest=null;
+        DisposeInvites();
         Stop("");
     }
 
     void OnDestroy()
     {
-        joinRequest?.Dispose();
+        DisposeInvites();
         Stop("");
         patches.UnpatchSelf();
         instance = null;
@@ -282,6 +305,7 @@ public sealed partial class Plugin : BaseUnityPlugin
                 if (Time.unscaledTime < noticeUntil) GUI.Box(new Rect((width - 410) / 2, 42, 410, 32), notice);
                 return;
             }
+            if(lan?.Connected==true && lan.Room.Preview!="") DrawPickerStatus(width);
             var label = lan == null ? "Multiplayer" : $"Room   {lan.Room.Seats.Count}/{Room.MaxPlayers}";
             if (!LevelContext.InLevel && card && !card.gameObject.activeInHierarchy) return;
             var rect = LauncherRect(width, height);
@@ -325,6 +349,11 @@ public sealed partial class Plugin : BaseUnityPlugin
                 GUILayout.Label("Co-op updates each player's solo save.");
                 GUILayout.Label("The host uses normal online scoring.");
                 GUILayout.Label("Join before picking a word. Build together.", GUILayout.Width(320));
+                if (FirstTimeExperienceUI.Active && !FirstTimeExperienceUI.TutorialDone)
+                {
+                    GUILayout.Label("Finish or skip the tutorial before joining.");
+                    return;
+                }
                 if (LevelContext.InLevel)
                 {
                     GUILayout.Label("Return to the Librarian Card to host or join.");
@@ -388,26 +417,28 @@ public sealed partial class Plugin : BaseUnityPlugin
             if (lan.Hosting)
                 GUILayout.Label(LevelContext.InLevel ? $"Prices {ActivePlayers}×    Ordinary enemies +{25 * (ActivePlayers - 1)}%" :
                     $"Team prices at level start   {room.Seats.Count}×");
-            GUILayout.Label(room.Level == "" ? "Waiting for host level" :
+            GUILayout.Label(room.Level == "" ? (room.Preview != "" ? room.Preview + "   /   Choosing loadout" :
+                lan.Hosting ? (room.HasPartner ? "Team connected. Hide this panel to choose a word." : "Waiting for a teammate to join.") : "Waiting for host level") :
                 room.Level + "   /   Wave " + room.Wave + (room.Prep ? "   Planning" : "   Combat"));
             if (room.Level != "") GUILayout.Label(room.Resources);
             var mine = room.Seats[lan.Me];
-            GUILayout.Label("Your rack    " + mine.Rack, GUILayout.Width(320));
+            if(room.Level!="") GUILayout.Label("Your rack    " + mine.Rack, GUILayout.Width(320));
             foreach (var pair in room.Seats.OrderBy(k => k.Key))
             {
                 var seat=pair.Value;
+                var player="P"+pair.Key+(seat.Name=="" ? "" : "  "+seat.Name);
                 GUI.contentColor=PlayerColor(pair.Key);
-                if(!seat.Connected)
-                {
-                    GUILayout.Label("P"+pair.Key+"   Disconnected · seat reserved");
-                    continue;
-                }
-                if(lan.Hosting && pair.Key!=1 && room.Awards?.Cleared==true && room.Awards.Points>0)
+                if(!seat.Connected) GUILayout.Label(player+"   Disconnected · seat reserved");
+                else if(room.Preview!="" && pair.Key!=1)
+                    GUILayout.Label(player + (seat.Picked ? "   Towers ready" : "   Choosing towers"));
+                else if(lan.Hosting && pair.Key!=1 && room.Awards?.Cleared==true && room.Awards.Points>0)
                 {
                     bool saved=seat.SavedRun==room.Awards.Run && seat.SavedPoints==room.Awards.Points;
-                    GUILayout.Label("P"+pair.Key+(saved?"   Solo save confirmed":"   Waiting for solo save"));
+                    GUILayout.Label(player+(saved?"   Solo save confirmed":"   Waiting for solo save"));
                 }
-                else GUILayout.Label("P" + pair.Key + (pair.Value.Ready ? "   Ready   " : "   —   ") + pair.Value.LastWord);
+                else if(lan.Hosting && pair.Key!=1 && room.Level!="")
+                    GUILayout.Label(player + (seat.LoadedRun!=run ? "   Loading…" : seat.Ready ? "   Ready" : "   In game") + "  " + seat.LastWord);
+                else GUILayout.Label(player + (seat.Ready ? "   Ready   " : "   ") + seat.LastWord);
             }
             GUI.contentColor=Color.white;
             if (!room.Prep) return;

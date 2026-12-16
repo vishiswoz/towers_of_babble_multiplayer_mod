@@ -14,6 +14,7 @@ internal sealed class SteamLink : ISteamLink
 {
     const int Port=614;
     readonly ulong host;
+    readonly Action<string> trace;
     readonly Queue<SteamChannel> incoming=new Queue<SteamChannel>();
     HSteamListenSocket listener;
     Callback<SteamNetConnectionStatusChangedCallback_t> changed;
@@ -29,9 +30,10 @@ internal sealed class SteamLink : ISteamLink
         Option(ESteamNetworkingConfigValue.k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable,0)
     };
 
-    public SteamLink(ulong remote=0)
+    public SteamLink(ulong remote=0,Action<string> trace=null)
     {
         host=remote;
+        this.trace=trace;
         SteamNetworkingUtils.InitRelayNetworkAccess();
         if(!Hosting) return;
         listener=Net.CreateListenSocketP2P(Port,options.Length,options);
@@ -47,9 +49,11 @@ internal sealed class SteamLink : ISteamLink
             SteamFriends.GetFriendRelationship(user)!=EFriendRelationship.k_EFriendRelationshipFriend ||
             Net.AcceptConnection(e.m_hConn)!=EResult.k_EResultOK)
         {
+            trace?.Invoke("Steam rejected incoming connection during friend or socket checks.");
             Net.CloseConnection(e.m_hConn,1000,"Invite unavailable",false);
             return;
         }
+        trace?.Invoke("Steam connection accepted. Awaiting room handshake.");
         incoming.Enqueue(new SteamChannel(e.m_hConn,user.m_SteamID,false));
     }
     public IChannel Accept()=>incoming.Count>0 ? incoming.Dequeue() : null;
@@ -96,7 +100,7 @@ internal sealed class SteamChannel : IChannel
                 case State.k_ESteamNetworkingConnectionState_Connected: return true;
                 case State.k_ESteamNetworkingConnectionState_Connecting:
                 case State.k_ESteamNetworkingConnectionState_FindingRoute: return false;
-                default: throw new IOException("Steam room closed or unavailable.");
+                default: throw new IOException("Steam room closed or unavailable (reason "+info.m_eEndReason+").");
             }
         }
     }

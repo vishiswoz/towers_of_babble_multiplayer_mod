@@ -45,11 +45,16 @@ public sealed partial class Plugin
         var b = room.State;
         if (b == null)
         {
-            if (guestScene) { status = ResultMessage(room.Outcome); ExitGuest(); visible = true; }
+            // Input and upgrades stay suspended while the host builds the
+            // first board for a level. Only a cleared level means an exit.
+            if (guestScene && room.Level == "") { status = ResultMessage(room.Outcome); ExitGuest(); visible = true; }
             return;
         }
         if (!guestScene || b.Run != sceneRun)
         {
+            // During a cold launch the intro uses a temporary level and
+            // GameController.Awake skips the rack until the menu is ready.
+            if (IntroCinematic.Active || !UnitDatabase.Loaded) return;
             if (b.Players < 2 || room.Level.Length == 0 || room.Level.Length > 64 ||
                 !UnitDatabase.TryGet(room.Level.ToLowerInvariant(),out _))
                 throw new InvalidOperationException("The host level is unavailable on this game build.");
@@ -59,7 +64,8 @@ public sealed partial class Plugin
             visible = false;
             game = null;
             waves = null;
-            LevelContext.BeginLevel(room.Level, new List<string>());
+            Logger.LogInfo($"Loading {room.Level} as P{lan.Me} for run {b.Run}.");
+            LevelContext.BeginLevel(room.Level, room.Awards?.Run == b.Run ? room.Awards.Loadout : null);
             LevelBuildIn.Pending = true;
             SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
             return;
@@ -122,10 +128,19 @@ public sealed partial class Plugin
     static UnitDef Restore(ItemState item)
     {
         UnitDef d;
-        if (CursedWords.Contains(item.Word)) d = CursedWords.MakeDef(item.Word);
+        if (item.BasicTower || item.BasicHarvester)
+        {
+            d = (UnitDef)AccessTools.Method(typeof(GameController), "MakeStarter").Invoke(null,
+                new object[] { item.Word, item.BasicHarvester ? "HARVESTER" : "TOWER" });
+            if (item.BasicHarvester) d.harvestResources = new[] { "wood" };
+        }
+        else if (CursedWords.Contains(item.Word)) d = CursedWords.MakeDef(item.Word);
         else if (UnitDatabase.TryGet(item.Word.ToLowerInvariant(), out var def)) d=def.ShallowClone();
         else if (item.Word=="helpless civilian") d=new UnitDef { word=item.Word,kind="TOWER",health=1 };
         else throw new InvalidOperationException("Unknown unit in shared level");
+        // Mastery affects more than damage and health (e.g. harvesting
+        // interval, range and armor). Recreate the same native bonuses.
+        if (item.Mastered) WithMastery(new[] { item.Word }, () => WordMastery.Apply(d));
         d.isStarter=item.Starter; d.mintedAtForm=item.Minted; d.blingAtForm=item.Bling;
         d.mastered=item.Mastered; d.damage=item.Buffs[7]; d.health=item.Buffs[8];
         if(!item.HasSnapshot) { d.letterSnapshot=null; return d; }

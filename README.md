@@ -1,4 +1,4 @@
-# Shared Kingdom 0.7.0
+# Shared Kingdom 0.7.1
 
 Steam and LAN co-op for 2–4 players in Towers of Babble. Every player needs the same mod version.
 
@@ -6,7 +6,7 @@ Steam and LAN co-op for 2–4 players in Towers of Babble. Every player needs th
 
 1. Close the game. In your Steam Library, right-click **Towers of Babble** → **Manage** → **Browse local files**.
 2. Extract [BepInEx 5 for Windows x64](https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x64_5.4.23.6.zip) into the folder containing `TowersOfBabble.exe`. Skip this step if BepInEx 5 is already installed.
-3. Extract [Shared Kingdom 0.7.0](https://github.com/vishiswoz/towers_of_babble_multiplayer_mod/raw/main/dist/SharedKingdom-0.7.0.zip) into that same folder. Merge the `BepInEx` folders and replace the old mod DLL if prompted.
+3. Extract [Shared Kingdom 0.7.1](https://github.com/vishiswoz/towers_of_babble_multiplayer_mod/raw/main/dist/SharedKingdom-0.7.1.zip) into that same folder. Merge the `BepInEx` folders and replace the old mod DLL if prompted.
 4. Launch the game through Steam. Click **Multiplayer** below the Librarian Card.
 
 ## How to play
@@ -14,13 +14,14 @@ Steam and LAN co-op for 2–4 players in Towers of Babble. Every player needs th
 **This version updates your normal single-player save.** Use matching game builds and join only trusted hosts. The host still uses the game's normal online scoring path.
 
 1. Choose **Host on Steam** → **Invite Steam friends**. If the overlay is unavailable, use **Choose a Steam friend**. No IP address or room code is needed.
-2. Friends accept the invitation in Steam. For the first test, have everyone open the game and wait at the Librarian Card first. After all players appear in the room, the host hides the panel and selects a level such as CASTLE. Press **F8** to see the room during play.
-3. Spell a word with the normal rack and submit it. Once accepted, place it with your cursor as in solo. Rejected placements leave the item available in your inventory. The owner can set targeting, move or delete their own structures where the base game allows. Teammates can attach modifiers to each other's buildings.
-4. Guests use the usual wave start control to vote ready. The host starts the wave after everyone is ready. F8 also shows votes. If the host tried early, click start again when ready. The host chooses shared purchases. Only the host selects the starting loadout. Guest inventories start empty.
-5. After victory, stay connected. The host can press **F8** and wait for **Solo save confirmed** beside each guest before closing the room.
-6. Return to the menu between sessions. Leave using the F8 room panel. Removing the plugin DLL while the game is closed uninstalls the mod.
+2. Accept the Steam invitation at the Librarian Card. Check **F8** for everyone’s Steam names. The host hides the panel and submits one word, such as COLLEAGUES.
+3. The tower picker opens for everyone. Each player chooses their own unlocked towers. **Guests press Start first** to confirm their towers. Use **Edit towers** to change your picks. When everyone is ready, the host presses **Start** to launch the map. Changing the word resets all picks. The game’s normal slot limits and level restrictions apply.
+4. Spell a word with the normal rack and submit it. Once accepted, place it with your cursor as in solo. Rejected placements leave the item available in your inventory. The owner can set targeting, move or delete their own structures where the base game allows. Teammates can attach modifiers to each other's buildings.
+5. Guests use the usual wave start control to vote ready. The host starts the wave after everyone is ready. F8 also shows votes. If the host tried early, click start again when ready. The host chooses shared purchases.
+6. After victory, stay connected. The host can press **F8** and wait for **Solo save confirmed** beside each guest before closing the room.
+7. Return to the menu between sessions. Leave using the F8 room panel. Removing the plugin DLL while the game is closed uninstalls the mod.
 
-## Playing together in 0.7.0
+## Playing together in 0.7.1
 
 - **Ownership** uses numbered badges and a consistent color for each seat. P1 is gold, P2 blue, P3 pink and P4 green.
 - **Teammate cursors** follow the board as you pan and zoom. During preparation, a translucent outline shows a teammate's planned placement, move or modifier target. The preview shares the held word and leaves the rest of their hand private. It does not reserve cells.
@@ -48,15 +49,15 @@ Choose **LAN options** → **Host on LAN**. Guests use **Join as guest** with th
 
 The mod keeps normal map generation and deposits. Ordinary enemies round to whole counts. Bosses, special groups, enemy stats, automatic factory inputs and free actions keep their usual values. Each clear awards the team 10 wood, 10 ore and 5 crystals. The guest can reroll, while upgrade drafts, quests and hints are controlled on the host.
 
-## Solo progress in 0.7.0
+## Solo progress in 0.7.1
 
-A victory unlocks the level word in each connected player's collection. For example, winning CASTLE adds CASTLE alongside your existing words. The game applies rank points and eligible mastery goals using your own rank and the shared starting loadout. Each profile keeps its own saved loadout. The team shares dictionary discoveries and qualifying kills. A defeat can earn points for completed waves without unlocking the level.
+A victory unlocks the level word in each connected player's collection. For example, winning CASTLE adds CASTLE alongside your existing words. The game applies rank points and eligible mastery goals using your own rank and starting loadout. Each profile keeps its own saved loadout. The team shares dictionary discoveries and qualifying kills. A defeat can earn points for completed waves without unlocking the level.
 
 Each guest checks the saved clear and rank points on disk and sends a confirmation. Save files stay on their own PCs. Repeated updates cannot award a second clear in the same run. Endless play adds the increase in score. A returning guest can catch up on the current run while the host keeps it open. Wait for the guest's save confirmation before starting another run.
 
-## Shared gameplay in 0.7.0
+## Shared gameplay in 0.7.1
 
-The host sends the current state roughly every 75 ms. Each guest receives the same board plus their own rack and inventory. Version 0.7.0 uses protocol SK7. Every PC must update before joining.
+The host sends the current state roughly every 75 ms. Each guest receives the same board plus their own rack and inventory. Version 0.7.1 uses protocol SK8. Every PC must update before joining.
 
 - Wood, ore and crystal purchases share resource balances, spending, rack capacity, harvesting bonuses, global stats and letter upgrades. Items keep the letter effects they had when spelled.
 - The host chooses drafts and claims quests. Guests see a read-only summary during choices. The game applies the reward once on the host. Updates carry the resulting bonuses, relics, active quests and progress.
@@ -65,13 +66,13 @@ The host sends the current state roughly every 75 ms. Each guest receives the sa
 
 ## Validation and limits
 
-Tested on Steam build 27163748. The automated CASTLE test uses one running game with local TCP connections or Steam networking socket pairs. It tests disconnection and rejoining, placement and modifier previews, purchase and draft votes, and matching end-of-run statistics. The test switches from the host scene to a fresh guest scene. It checks terrain, deposits, private letters, word submission, collision recovery, placement, ownership, rack clears, teammate modifiers, native purchases, a quest payout, a relic, targeting and tower stats. It also checks a captured native combat frame, a simulated stun and poison effect, and a replay of preparation after combat.
+Version 0.7.1 passed local tests on Steam build 27163748 with two players over loopback TCP and four players using Steam networking socket pairs. Both configurations use one running game. The test opens the guest picker for COLLEAGUES, switches to CASTLE and checks that the host receives FORT while the guest receives AXE. It tests disconnection and rejoining, placement and modifier previews, purchase and draft votes, and matching end-of-run statistics. The test switches from the host scene to a fresh guest scene. It checks terrain, deposits, private letters, word submission, collision recovery, placement, ownership, rack clears, teammate modifiers, native purchases, a quest payout, a relic, targeting and tower stats. It also checks a captured native combat frame, a simulated stun and poison effect, and a replay of preparation after combat.
 
 The save test uses the game's test shortcut to finish CASTLE with temporary profiles and online submissions disabled. It checks that existing words survive, the new word and points reload from disk, and each guest confirms the save.
 
 A full run on separate PCs is still needed. Check simultaneous purchases and placements, later waves, host pause and resume, draft rerolls, resurrection, and the post-wave rack refill. Compare towers and resource totals on each PC. Projectile paths, visual effect timing and draft presentation can differ. Individual relic combinations and late-game performance remain unverified.
 
-Steam invitations between separate accounts, launching from a closed game and real internet relay connections still need live testing. Separate guest loadouts and host migration remain future work.
+For a two-PC retest, pick different towers, confirm that the host sees **Towers ready** and then **In game** in F8, and place one starter each. If a player stays at the menu, keep both copies of `BepInEx/LogOutput.log` before restarting. Host migration is unsupported.
 
 ## Development
 

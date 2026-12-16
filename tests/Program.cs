@@ -23,9 +23,9 @@ string key=Guid.NewGuid().ToString("N");
 Check(SteamInvite.Parse("game.exe "+SteamInvite.Format(76561198000000001,key),out ulong account,out string token) &&
     account==76561198000000001 && token==key, "Steam cold launch and invite address");
 Check(SteamInvite.Parse("game.exe \""+SteamInvite.Format(76561198000000001,key)+"\"",out _,out _),"quoted Steam startup argument");
-Check(!SteamInvite.Parse("+sharedkingdom6 12."+key,out _,out _) &&
-    !SteamInvite.Parse("+sharedkingdom7 12.bad",out _,out _) &&
-    !SteamInvite.Parse("+sharedkingdom7 0."+key,out _,out _),"old and invalid invites ignored");
+Check(!SteamInvite.Parse("+sharedkingdom7 12."+key,out _,out _) &&
+    !SteamInvite.Parse("+sharedkingdom8 12.bad",out _,out _) &&
+    !SteamInvite.Parse("+sharedkingdom8 0."+key,out _,out _),"old and invalid invites ignored");
 var wire=new SteamWire(true);
 var random=new byte[520000];
 new Random(42).NextBytes(random);
@@ -39,6 +39,56 @@ bool oversize=false;
 try { SteamWire.Encode(new string('a',99999),packet=>new SteamWire(false).Accept(packet,_=>{})); }
 catch(System.IO.InvalidDataException){ oversize=true; }
 Check(oversize,"inflated command limit");
+var lobby=new Room { ValidStarter=w=>w=="AXE" || w=="FORT" };
+lobby.Select("COLLEAGUES");
+Check(!lobby.CanLaunch,"invitation alone cannot launch");
+lobby.Join("steam:123456789");
+lobby.Join("steam:234567890");
+lobby.Seats[1].Name="Host";
+lobby.Seats[2].Name="Éva 🎮|,+:-~";
+var remote=new Room();
+remote.Read(lobby.Snapshot(2));
+Check(remote.Preview=="COLLEAGUES" && remote.Level=="" && remote.State==null && !remote.CanLaunch,"pregame before board");
+Check(remote.Seats[2].Name==lobby.Seats[2].Name && remote.Seats[1].Name=="Host" &&
+    !lobby.Snapshot(2).Contains("123456789"), "Steam names preserve Unicode and delimiters without account IDs");
+int firstPick=remote.Selection;
+foreach(string bad in new[]{"BAD|","AXE,AXE|","AXE|FORT","AXE,|","AXE|AXE,AXE","axe|"})
+{
+    lobby.Command(2,$"pick|{firstPick}|{bad}");
+    Check(!lobby.Seats[2].Picked,"reject invalid guest loadout "+bad);
+}
+lobby.Command(2,$"pick|{firstPick}|AXE|AXE");
+Check(lobby.Seats[2].Picked && !lobby.CanLaunch,"wait for remaining guest");
+lobby.Command(3,$"pick|{firstPick}||");
+Check(lobby.CanLaunch,"confirmed empty slots accepted");
+lobby.Command(3,$"pick|{firstPick}|-|");
+Check(!lobby.CanLaunch,"edit cancels guest readiness");
+lobby.Select("CASTLE");
+lobby.Command(2,$"pick|{firstPick}|AXE|");
+Check(!lobby.CanLaunch && !lobby.Seats[2].Picked,"changing level invalidates old confirmations");
+lobby.Command(2,$"pick|{lobby.Selection}|AXE|AXE");
+lobby.Command(3,$"pick|{lobby.Selection}|FORT|");
+lobby.FreezeLoadouts();
+lobby.Locked=true;
+lobby.Command(2,$"pick|{lobby.Selection}|FORT|");
+lobby.Select("");
+lobby.Awards=new RunAwards{Run=1,Level="CASTLE",Loadout=new[]{"WALL"}};
+remote.Read(lobby.Snapshot(2));
+Check(remote.Awards.Loadout.Single()=="AXE" && lobby.Seats[2].RunMastery.Single()=="AXE" &&
+    lobby.Awards.Loadout.Single()=="WALL","frozen guest towers and mastery survive scene change");
+remote.Read(lobby.Snapshot(3));
+Check(remote.Awards.Loadout.Single()=="FORT","separate loadout for third player");
+lobby.Observe("CASTLE",1,true,"ABCD");
+lobby.Team=new TeamPlay(1,"CASTLE",lobby.Seats.Keys);
+lobby.Command(2,"loaded|1");
+Check(lobby.Seats[2].LoadedRun==0,"cannot confirm before a board");
+lobby.Seats[2].Frame="sent";
+lobby.Command(2,"loaded|2");
+Check(lobby.Seats[2].LoadedRun==0,"reject wrong-run loading confirmation");
+lobby.Command(2,"loaded|1");
+Check(lobby.Seats[2].LoadedRun==1,"guest load confirmation");
+lobby.Leave(2);
+Check(lobby.Seats[2].LoadedRun==0 && lobby.Seats[2].RunLoadout.Single()=="AXE","disconnect preserves towers");
 using var host = new Lan();
 host.Host("345678", IPAddress.Loopback);
 var r = host.Room;
@@ -68,6 +118,20 @@ bool Rejected(string pin)
 Check(Rejected("000000") && r.Seats.Count == 1, "wrong code");
 a.Join("127.0.0.1", "345678");
 Pump(a);
+r.Observe("",0,false,"");
+r.ValidStarter=w=>w=="AXE";
+r.Select("COLLEAGUES");
+r.Seats[2].Name="Teammate 🎮";
+Pump(a);
+Check(a.Room.Preview=="COLLEAGUES" && a.Room.Seats[2].Name==r.Seats[2].Name,"networked picker and Steam name");
+a.Pick(new[]{"AXE"},new[]{"AXE"});
+Pump(a);
+Check(a.Room.CanLaunch && r.CanLaunch && r.Seats[2].Loadout.Single()=="AXE","guest Start confirms towers over TCP");
+a.Pick(null);
+Pump(a);
+Check(!a.Room.CanLaunch && !r.CanLaunch,"guest edit releases launch over TCP");
+r.Select("");
+r.Observe("FORT",1,true,"DOCTOR");
 r.SetRack(2,"AXEAXE");
 r.Resources="Wood 10    Ore 10    Crystal 5";
 Pump(a);
@@ -167,6 +231,8 @@ Check(!r.Unanimous && r.Seats[2].Pending == "" && r.Seats[3].Ready, "stale propo
 var board=new Board { Run=7, Players=4, Wave=2, RackCapacity=10, Wood=50, Ore=25, Crystal=12 };
 board.Deposits[5]=42;
 board.Letters['A']=("damage",1.25f,2);
+var basic=Board.Decode(board.Encode(new[]{ new ItemState {Id=87,Word="axe",Starter=true,BasicHarvester=true} }));
+Check(basic.Hand.Single().BasicHarvester && basic.Hand.Single().Starter,"basic starter type preserved");
 var tower = new Structure { Id=-20, Owner=2, Item=new ItemState {Id=1,Word="fort"}, X=9,Y=15,Size=2,Health=30,Max=42 };
 tower.Mods.Add(new ItemState { Id=9, Word="strong", Mastered=true, Semantic=true, HasSnapshot=true });
 tower.Mods[0].Entries.Add(('S',"slow",.3f));
@@ -195,7 +261,7 @@ foreach(var peer in new[]{a,b,c})
 Check(BuildAction.Parse("@T,-20,2,0,0",out var target) && target.X==2 &&
     !BuildAction.Parse("@T,-20,3,0,0",out _) && !BuildAction.Parse("@T,-20,1,0,9",out _),"bounded tower targeting");
 bool incompatible=false;
-try { new Room().Read(r.Snapshot(2).Replace("SK7|","SK6|")); } catch(FormatException) { incompatible=true; }
+try { new Room().Read(r.Snapshot(2).Replace("SK8|","SK7|")); } catch(FormatException) { incompatible=true; }
 Check(incompatible,"previous protocol rejected");
 bool truncated=false;
 var packet=Convert.FromBase64String(r.Seats[2].Frame);

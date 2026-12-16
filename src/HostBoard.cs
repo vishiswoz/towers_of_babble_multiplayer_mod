@@ -34,7 +34,7 @@ public sealed partial class Plugin
 
     void ResetWorld()
     {
-        bags.Clear(); ids.Clear(); owners.Clear(); statsOwners.Clear(); replicas.Clear(); actors.Clear();
+        bags.Clear(); basics.Clear(); ids.Clear(); owners.Clear(); statsOwners.Clear(); replicas.Clear(); actors.Clear();
         shots.Clear(); inspected.Clear();
         stock.Clear(); signatures.Clear();
         itemSerial = 0;
@@ -54,6 +54,11 @@ public sealed partial class Plugin
     ItemState Describe(UnitDef d,Building host)
     {
         var s = new ItemState { Id=Id(d), Word=d.word, Starter=d.isStarter, Minted=d.mintedAtForm, Bling=d.blingAtForm, Mastered=d.mastered, Semantic=host && d.semanticHost==host, HasSnapshot=d.letterSnapshot!=null };
+        if (basics.Contains(d))
+        {
+            s.BasicHarvester = d.kind == "HARVESTER";
+            s.BasicTower = d.kind == "TOWER";
+        }
         var b = d.letterSnapshot;
         s.Buffs = new[] { b?.damage??0,b?.range??0,b?.armor??0,b?.hp??0,b?.harvestAmt??0,b?.harvestReduce??0,b?.atkSpd??0,
             d.damage,d.health };

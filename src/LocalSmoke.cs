@@ -92,14 +92,86 @@ public sealed partial class Plugin
             while(peer.Me==0) {probe.Tick();yield return null;}
         }
 #endif
-        LevelContext.BeginLevel("CASTLE",new List<string>());
-        LevelBuildIn.Pending=true;
-        SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+        // Two roles, one Unity scene. Publish a real picker, then exercise the
+        // guest's native toggle and final confirmation before host launch.
+        while(!meta) {probe.Tick();yield return null;}
+        lan.Room.Select("COLLEAGUES");
+        lan.Room.ValidStarter=ValidStarter;
+        var lobbyHost=lan;
+        lan=probe;
+        while(!mirrored)
+        {
+            lobbyHost.Tick();
+            yield return new WaitForSecondsRealtime(.025f);
+        }
+        if(!meta.OnPreviewScreen || meta.PreviewDef.word.ToUpperInvariant()!="COLLEAGUES")
+            throw new Exception("COLLEAGUES guest picker missing");
+        Call(meta,"ToggleLoadout","AXE");
+        if(meta.LoadoutAt(0)!="AXE") throw new Exception("COLLEAGUES guest picker toggle");
+        Logger.LogInfo("SMOKE COLLEAGUES guest picker opened and selected AXE");
+        lobbyHost.Room.Select("CASTLE");
+        while(pickerSelection!=lobbyHost.Room.Selection)
+        {
+            lobbyHost.Tick();
+            yield return new WaitForSecondsRealtime(.025f);
+        }
+        if(!meta.OnPreviewScreen || meta.PreviewDef.word.ToUpperInvariant()!="CASTLE" || meta.LoadoutAt(0)=="AXE")
+            throw new Exception("guest picker missing");
+        var slots=Read<string[]>(meta,"_slots");
+        Array.Clear(slots,0,slots.Length);
+        Call(meta,"ToggleLoadout","AXE");
+        if(meta.LoadoutAt(0)!="AXE") throw new Exception("guest picker toggle");
+        Call(meta,"StartLevel");
+        var confirm=Read<ConfirmDialogueUI>(meta,"_startDialog");
+        if(confirm) Call(confirm,"Confirm");
+        if(LevelContext.InLevel || Read<bool>(meta,"_launching")) throw new Exception("guest launched alone");
+        while(spectators.Any(peer=>peer.Room.Preview!="CASTLE")) {lobbyHost.Tick();yield return null;}
+        foreach(var peer in spectators) peer.Pick(new[]{"AXE"},peer.Me==3 ? new[]{"AXE"} : null);
+        while(!lobbyHost.Room.CanLaunch) {lobbyHost.Tick(); yield return new WaitForSecondsRealtime(.025f);}
+        lan=lobbyHost;
+        mirrored=false;
+        Array.Clear(slots,0,slots.Length);
+        Call(meta,"ToggleLoadout","FORT");
+        Call(meta,"LaunchLevel");
+        if(!lan.Room.Locked) throw new Exception("missing launch lock");
+        Logger.LogInfo("SMOKE guest picker AXE confirmed, host launching FORT");
         yield return null;
         while(probe.Room.State==null || !game || LevelBuildIn.Blocking)
         {probe.Tick();yield return null;}
         Logger.LogInfo("SMOKE CASTLE host grid "+MapGrid.Active.cols+"x"+MapGrid.Active.rows+" players "+ActivePlayers);
         if(ActivePlayers!=2+spectators.Count || probe.Room.State.Players!=ActivePlayers) throw new Exception("count");
+        var starting=Read<List<UnitDef>>(game,"_inventory").ToArray();
+        int starterCount=bags[2].Count;
+        if(!LevelContext.Loadout.SequenceEqual(new[]{"FORT"}) ||
+            !starting.Where(x=>!basics.Contains(x)).Select(x=>x.word.ToUpperInvariant()).SequenceEqual(new[]{"FORT"}))
+            throw new Exception("host loadout overwritten");
+        var allItems=new HashSet<UnitDef>(starting);
+        foreach(var pair in bags)
+        {
+            var bag=pair.Value;
+            if(bag.Count!=starterCount ||
+                !bag.Where(x=>!basics.Contains(x)).Select(x=>x.word.ToUpperInvariant()).SequenceEqual(new[]{"AXE"}) ||
+                !bag.Where(basics.Contains).Select(x=>x.word).SequenceEqual(starting.Where(basics.Contains).Select(x=>x.word)))
+                throw new Exception("missing guest loadout");
+            if(bag.Single(x=>!basics.Contains(x)).mastered!=lan.Room.Seats[pair.Key].RunMastery.Contains("AXE"))
+                throw new Exception("incorrect starter mastery");
+            for(int i=0;i<starterCount;i++)
+                if(!allItems.Add(bag[i]) || !bag[i].isStarter ||
+                    starting.Any(item=>ReferenceEquals(bag[i].letterSnapshot,item.letterSnapshot)))
+                    throw new Exception("guest starter identity");
+        }
+        var opening=probe.Room.State.Hand;
+        if(opening.Count!=starterCount || opening.Any(i=>!i.Starter)) throw new Exception("starter payload");
+        for(int i=0;i<starterCount;i++)
+        {
+            var item=Restore(opening[i]);
+            var original=bags[2][i];
+            if(item.kind!=original.kind || item.word!=original.word || item.mastered!=original.mastered ||
+                item.harvestAmount!=original.harvestAmount || item.harvestInterval!=original.harvestInterval ||
+                !(item.harvestResources??Array.Empty<string>()).SequenceEqual(original.harvestResources??Array.Empty<string>()))
+                throw new Exception("starter roundtrip");
+        }
+        Logger.LogInfo($"SMOKE independent opening inventories with {starterCount} granted starters each");
         if(!probe.Room.Team.PurchasePoll) throw new Exception("missing purchase poll");
         visible=true;
         lan.Vote(2);
@@ -116,8 +188,8 @@ public sealed partial class Plugin
         while(probe.Room.Seats[2].Rack!="FORTAXE"){probe.Tick();yield return null;}
         var before=string.Concat(game.RackTiles);
         probe.Command("FORT");
-        for(int i=0;i<100 && probe.Room.State.Hand.Count==0;i++){probe.Tick();yield return new WaitForSecondsRealtime(.025f);}
-        if(probe.Room.State.Hand.Count==0)
+        for(int i=0;i<100 && probe.Room.State.Hand.Count==starterCount;i++){probe.Tick();yield return new WaitForSecondsRealtime(.025f);}
+        if(probe.Room.State.Hand.Count==starterCount)
         {
             throw new Exception("word rejected "+probe.Room.Seats[2].Feedback+" "+Read<string>(game,"_message"));
         }
@@ -128,14 +200,15 @@ public sealed partial class Plugin
         for(int x=4;x<grid.cols-3 && coord==Vector2Int.zero;x++)
             for(int y=4;y<grid.rows-3;y++) if((bool)Call(game,"FootprintValid",new Vector2Int(x,y),2))
             {coord=new Vector2Int(x,y);break;}
-        probe.Pointer=$"point|{run}|2700|1200|{probe.Room.State.Hand[0].Id}|0";
+        var fort=probe.Room.State.Hand.Single(i=>!i.Starter);
+        probe.Pointer=$"point|{run}|2700|1200|{fort.Id}|0";
         for(int i=0;i<12;i++){probe.Tick();yield return new WaitForSecondsRealtime(.03f);}
         var preview=probe.Room.Team.Pointers[2];
         if(preview.Size!=2 || preview.Preview.ToUpperInvariant()!="FORT") throw new Exception("preview");
         ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(testRoot,"preview.png"));
         yield return null;
         probe.Pointer="point|"+run;
-        probe.Command(new BuildAction('P',probe.Room.State.Hand[0].Id,coord.x,coord.y).ToString());
+        probe.Command(new BuildAction('P',fort.Id,coord.x,coord.y).ToString());
         for(int i=0;i<100 && !probe.Room.State.Buildings.Any(t=>t.Owner==2);i++){probe.Tick();yield return new WaitForSecondsRealtime(.025f);}
         if(!probe.Room.State.Buildings.Any(t=>t.Owner==2)) throw new Exception("no placement "+probe.Room.Seats[2].Feedback);
         Logger.LogInfo("SMOKE guest placed at "+coord);
@@ -152,20 +225,22 @@ public sealed partial class Plugin
         for(int i=0;i<30 && !probe.Connected;i++) {probe.Tick(); yield return new WaitForSecondsRealtime(.04f);}
         if(!probe.Connected || probe.Me!=2 || probe.Room.Seats[2].Rack!="AXE" ||
             !probe.Room.State.Buildings.Any(t=>t.Owner==2)) throw new Exception("native rejoin");
-        Logger.LogInfo("SMOKE reconnect to P2 rack and FORT OK");
+        if(!probe.Room.State.Hand.Select(i=>i.Id).SequenceEqual(opening.Select(i=>i.Id)) ||
+            !Read<List<UnitDef>>(game,"_inventory").SequenceEqual(starting)) throw new Exception("starters changed on reconnect");
+        Logger.LogInfo("SMOKE reconnect to P2 rack, private starters and FORT OK");
         var first=probe.Room.State.Buildings.First(t=>t.Owner==2);
         var wood=game.Store.Get("wood");
         var crystal=game.Store.Get("crystal");
         var ore=game.Store.Get("ore");
         probe.Command("AXE");
-        for(int i=0;i<100 && probe.Room.State.Hand.Count==0;i++){probe.Tick();yield return new WaitForSecondsRealtime(.025f);}
+        for(int i=0;i<100 && probe.Room.State.Hand.Count==starterCount;i++){probe.Tick();yield return new WaitForSecondsRealtime(.025f);}
         if(guest.Tiles!="" || game.Store.Get("wood")!=wood+10 || game.Store.Get("ore")!=ore+10 ||
             game.Store.Get("crystal")!=crystal+5) throw new Exception("clear payout "+probe.Room.Seats[2].Feedback);
         Logger.LogInfo("SMOKE actual rack clear paid 10/10/5");
-        var axe=probe.Room.State.Hand.Single();
+        var axe=probe.Room.State.Hand.Single(i=>!i.Starter);
         probe.Command(new BuildAction('P',axe.Id,coord.x,coord.y).ToString());
         for(int i=0;i<18;i++){probe.Tick();yield return new WaitForSecondsRealtime(.025f);}
-        if(probe.Room.State.Hand.Single().Id!=axe.Id || !probe.Room.Seats[2].Feedback.Contains("unavailable"))
+        if(probe.Room.State.Hand.Single(i=>!i.Starter).Id!=axe.Id || !probe.Room.Seats[2].Feedback.Contains("unavailable"))
             throw new Exception("collision not resolved");
         Logger.LogInfo("SMOKE blocked placement kept AXE");
         var nextCell=Vector2Int.zero;
@@ -195,7 +270,7 @@ public sealed partial class Plugin
         Logger.LogInfo("SMOKE teammate delete refused");
         UnitDatabase.TryGet("strong",out var strong);
         bags[2].Add(strong.ShallowClone());
-        while(probe.Room.State.Hand.Count<2){probe.Tick();yield return null;}
+        while(probe.Room.State.Hand.Count<starterCount+2){probe.Tick();yield return null;}
         probe.Pointer=$"point|{run}|{(coord.x+1)*64}|{(coord.y+1)*64}|{probe.Room.State.Hand.Last().Id}|0";
         for(int i=0;i<10;i++){probe.Tick();yield return new WaitForSecondsRealtime(.03f);}
         if(probe.Room.Team.Pointers[2].Size!=0 || probe.Room.Team.Pointers[2].Preview.ToUpperInvariant()!="STRONG")
@@ -263,7 +338,8 @@ public sealed partial class Plugin
         foreach(var peer in spectators)
         {
             if(!peer.Room.State.Team.SequenceEqual(snapshot.Team) ||
-                peer.Room.State.Buildings.Single().Mods.Count!=1 || peer.Room.State.Hand.Count!=0 ||
+                peer.Room.State.Buildings.Single().Mods.Count!=1 || peer.Room.State.Hand.Count!=starterCount ||
+                peer.Room.State.Hand.Any(i=>!i.Starter || opening.Any(item=>item.Id==i.Id)) ||
                 peer.Room.State.RackCapacity!=snapshot.RackCapacity ||
                 peer.Room.State.Letters.Count!=snapshot.Letters.Count) throw new Exception("additional guest parity");
             peer.Command("+");
@@ -281,12 +357,14 @@ public sealed partial class Plugin
         if(probe.Room.Team.Votes.Count!=0) throw new Exception("old votes leaked");
         var liveTeam=TeamPlay.Decode(probe.Room.Team.Encode());
         var planning=RunAwards.Decode(probe.Room.Awards.Encode());
-        if(planning.Cleared || !planning.Words.Contains("FORT")) throw new Exception("pre-victory progress");
+        if(planning.Cleared || !planning.Words.Contains("FORT") || !planning.Loadout.SequenceEqual(new[]{"AXE"}))
+            throw new Exception("pre-victory progress or guest loadout");
         if(!(bool)Call(waves,"DevWinLevel")) throw new Exception("advance final wave");
         for(int i=0;i<400 && (probe.Room.Awards.Points==0 || probe.Room.State!=null);i++)
         {probe.Tick();yield return new WaitForSecondsRealtime(.025f);}
         var won=probe.Room.Awards;
-        if(!won.Cleared || won.Points==0 || probe.Room.State!=null) throw new Exception("victory sync "+won.Cleared+" "+won.Points+" "+waves.GameOver);
+        if(!won.Cleared || won.Points==0 || probe.Room.State!=null || !won.Loadout.SequenceEqual(new[]{"AXE"}))
+            throw new Exception("victory sync "+won.Cleared+" "+won.Points+" "+waves.GameOver);
         foreach(var peer in spectators)
             if(peer.Room.Awards?.Points!=won.Points || !peer.Room.Awards.Cleared) throw new Exception("other guest clear");
         var results=probe.Room.Team;
@@ -304,26 +382,28 @@ public sealed partial class Plugin
         var swapped=lan;lan=probe;probe=swapped;
         swapped.Room.Awards=planning;
         swapped.Room.Team=liveTeam;
-        lan.Room.Team=liveTeam;
         swapped.Room.Observe("CASTLE",1,true,before);
         swapped.Room.SetRack(2,guestTiles);
         swapped.Room.Outcome="";
-        lan.Room.Level="CASTLE";
-        lan.Room.Awards=planning;
-        swapped.Room.Prep=true;
-        lan.Room.Prep=true;
-        lan.Room.State=snapshot;
+        swapped.Room.Seats[2].LoadedRun=0;
         swapped.Room.Seats[2].Frame=snapshot.Encode(snapshot.Hand);
 
-        FollowHost();
+        // Start from the menu and deliver only host snapshots. The normal
+        // update loop has to enter the scene, apply the board and acknowledge.
+        LevelContext.ReturnToMeta();
+        SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
         yield return null;
-        for (int i=0;i<100 && lastFrame==null;i++)
+        for (int i=0;i<150 && swapped.Room.Seats[2].LoadedRun!=snapshot.Run;i++)
         {
             swapped.Tick();
             yield return new WaitForSecondsRealtime(.05f);
         }
-        if(!guestScene || lastFrame==null || replicas.Count==0) throw new Exception("guest scene failed");
-        if(string.Concat(game.RackTiles)!=guestTiles || game.InventoryCount!=1) throw new Exception("guest rack or stock mismatch");
+        if(!guestScene || lastFrame==null || replicas.Count==0 || swapped.Room.Seats[2].LoadedRun!=snapshot.Run)
+            throw new Exception("automatic guest scene or acknowledgement failed");
+        if(string.Concat(game.RackTiles)!=guestTiles || game.InventoryCount!=starterCount+1 ||
+            !LevelContext.Loadout.SequenceEqual(planning.Loadout) ||
+            !Read<List<UnitDef>>(game,"_inventory").Select(i=>ids[i]).SequenceEqual(snapshot.Hand.Select(i=>i.Id)))
+            throw new Exception("guest rack or stock mismatch");
         Logger.LogInfo("SMOKE guest scene "+LevelContext.SeedWord+" replica "+replicas.Count+" guest rack OK");
         if(terrain!=TerrainCode() || ResourceNode.All.Count!=snapshot.Deposits.Count ||
             ResourceNode.All.Any(n=>!snapshot.Deposits.ContainsKey(CellKey(n.anchor)))) throw new Exception("map mismatch");
@@ -357,11 +437,11 @@ public sealed partial class Plugin
             yield return new WaitForSecondsRealtime(.03f);
         }
         if(!offline || !lan.Connected || lan.Rejoins==rejoined || lan.Me!=2 ||
-            game.InventoryCount!=1 || !replica || !guestScene || string.Concat(game.RackTiles)!=guestTiles)
+            game.InventoryCount!=starterCount+1 || !replica || !guestScene || string.Concat(game.RackTiles)!=guestTiles)
             throw new Exception("automatic in-scene reconnect");
         Logger.LogInfo("SMOKE automatic Steam guest reconnect restored rack, inventory and live board");
 #endif
-        Call(game,"PickUp",0);
+        Call(game,"PickUp",snapshot.Hand.FindIndex(i=>i.Id==axe.Id));
         Call(game,"TryPlaceStructure",new Vector2Int(10,7));
         for(int i=0;i<8;i++){swapped.Tick();yield return new WaitForSecondsRealtime(.025f);}
         if(swapped.Room.Seats[2].Pending!=new BuildAction('P',axe.Id,10,7).ToString()) throw new Exception("guest click not forwarded");
@@ -478,12 +558,12 @@ public sealed partial class Plugin
         using var guestChannel=new SteamChannel(b,2,true);
         string command=null,frame=null;
         if(!hostChannel.Ready || !guestChannel.Ready) throw new Exception("Steam not ready");
-        guestChannel.Send("SK7|guest");
+        guestChannel.Send("SK8|guest");
         hostChannel.Receive(s=>command=s);
         string input=new string('X',65000);
         hostChannel.Snapshot(input);
         guestChannel.Receive(s=>frame=s);
-        if(command!="SK7|guest" || frame!=input) throw new Exception("Steam packet transfer");
+        if(command!="SK8|guest" || frame!=input) throw new Exception("Steam packet transfer");
         Logger.LogInfo("SMOKE Steam listener, socket pair, compressed board and command OK");
     }
 

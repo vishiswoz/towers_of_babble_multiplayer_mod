@@ -1,6 +1,8 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using HarmonyLib;
+using SticksAndStones.Data;
 using SticksAndStones.Game;
 using SticksAndStones.Meta;
 using SticksAndStones.Sim;
@@ -14,10 +16,13 @@ public sealed partial class Plugin
     void PatchCoop()
     {
         PatchNative();
-        foreach (string method in new[] { "OnText", "Submit" })
-            patches.Patch(AccessTools.Method(typeof(MetaController), method),
-                prefix: new HarmonyMethod(typeof(Plugin), nameof(AllowLevelInput)));
-        patches.Patch(AccessTools.Method(typeof(GameController), "DealStartingHand"),
+        patches.Patch(AccessTools.Method(typeof(WordMastery), nameof(WordMastery.IsMastered)),
+            prefix: new HarmonyMethod(typeof(Plugin), nameof(UsePlayerMastery)));
+        patches.Patch(AccessTools.Method(typeof(GameController), "GiveStartingUnits"),
+            postfix: new HarmonyMethod(typeof(Plugin), nameof(TrackBasics)));
+        // DealStartingHand runs before either starter grant. Wait for both
+        // native grants and their level restrictions before dealing guest hands.
+        patches.Patch(AccessTools.Method(typeof(GameController), "Awake"),
             postfix: new HarmonyMethod(typeof(Plugin), nameof(DealGuests)));
         patches.Patch(AccessTools.Method(typeof(GameController), "PickUp"),
             prefix: new HarmonyMethod(typeof(Plugin), nameof(AllowPickup)));
@@ -27,22 +32,69 @@ public sealed partial class Plugin
             postfix: new HarmonyMethod(typeof(Plugin), nameof(ScaleWave)));
     }
 
-    static bool AllowLevelInput() => !instance.visible || instance.lan == null || instance.lan.Hosting;
-
     // Remote word creation must not grab the local cursor.
     static bool AllowPickup() => !GuestRack.Submitting;
+
+    readonly HashSet<UnitDef> basics = new HashSet<UnitDef>();
+    [ThreadStatic] static string[] grantMastery;
+
+    // Only override the read during a synchronous native grant or replica
+    // reconstruction. Never write a teammate's mastery to the local profile.
+    static bool UsePlayerMastery(string __0, ref bool __result)
+    {
+        if (grantMastery == null) return true;
+        __result = grantMastery.Contains(__0, StringComparer.OrdinalIgnoreCase);
+        return false;
+    }
+
+    static void WithMastery(string[] words, Action action)
+    {
+        var previous = grantMastery;
+        grantMastery = words ?? Array.Empty<string>();
+        try { action(); }
+        finally { grantMastery = previous; }
+    }
+
+    static void TrackBasics(GameController __instance)
+    {
+        if (Guest || ActivePlayers < 2) return;
+        foreach (var item in Read<List<UnitDef>>(__instance, "_inventory"))
+            if (item.isStarter) instance.basics.Add(item);
+    }
 
     static void DealGuests(GameController __instance)
     {
         var p = instance;
-        if (p.guestScene || p.pricedLevel != __instance || p.prices == null || p.prices.Multiplier < 2) return;
-        foreach (int id in p.lan.Room.Seats.Keys)
-            if (id != 1)
+        if (p.guestScene || p.pricedLevel != __instance || p.prices == null || p.prices.Multiplier < 2 ||
+            !__instance.RackReady) return;
+        var inventory = Read<List<UnitDef>>(__instance, "_inventory");
+        var hostStock = inventory.ToArray();
+        var hostLoadout = LevelContext.Loadout.ToArray();
+        try
+        {
+            foreach (var pair in p.lan.Room.Seats)
             {
+                int id = pair.Key;
+                if (id == 1) continue;
                 p.hands[id] = new GuestRack(__instance, LevelContext.Seed, id);
-                p.bags[id] = new System.Collections.Generic.List<SticksAndStones.Data.UnitDef>();
+                // Reuse native starter restrictions, mastery and fallback unit
+                // creation. Never grant another player's selected loadout.
+                inventory.Clear();
+                LevelContext.Loadout.Clear();
+                LevelContext.Loadout.AddRange(pair.Value.RunLoadout ?? pair.Value.Loadout);
+                if (Read<bool>(__instance, "startWithBasics")) Call(__instance, "GiveStartingUnits");
+                WithMastery(pair.Value.RunMastery, () => Call(__instance, "GiveLoadoutUnits"));
+                p.bags[id] = new List<UnitDef>(inventory);
+                p.Logger.LogInfo($"Dealt P{id} rack and {inventory.Count} starters for {LevelContext.SeedWord}.");
             }
-        p.Logger.LogInfo($"Dealt {p.hands.Count} guest racks for {LevelContext.SeedWord}");
+        }
+        finally
+        {
+            LevelContext.Loadout.Clear();
+            LevelContext.Loadout.AddRange(hostLoadout);
+            inventory.Clear();
+            inventory.AddRange(hostStock);
+        }
     }
 
     static void RefillGuests()

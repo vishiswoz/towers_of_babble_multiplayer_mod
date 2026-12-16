@@ -36,12 +36,17 @@ internal sealed class ItemState
     public int Id;
     public string Word;
     public bool Starter, Minted, Bling, Mastered, Semantic, HasSnapshot;
+    public bool BasicTower, BasicHarvester;
     public readonly List<(char letter,string key,float value)> Entries = new List<(char,string,float)>();
     public Dictionary<string,float> Specials = new Dictionary<string,float>();
     public float[] Buffs = new float[9];
     public void Write(BinaryWriter w)
     {
-        w.Write(Id); w.Write(Word); w.Write(Starter); w.Write(Minted); w.Write(Bling);
+        // SK7 originally used one Boolean byte. Older readers treat any
+        // nonzero value as true. Distinguish native basics from loadout items.
+        w.Write(Id); w.Write(Word);
+        w.Write((byte)(BasicHarvester ? 5 : BasicTower ? 3 : Starter ? 1 : 0));
+        w.Write(Minted); w.Write(Bling);
         w.Write(Mastered); w.Write(Semantic); w.Write(HasSnapshot);
         foreach (float v in Buffs) w.Write(v);
         w.Write(Entries.Count);
@@ -50,8 +55,14 @@ internal sealed class ItemState
     }
     public static ItemState Read(BinaryReader r)
     {
-        var i = new ItemState { Id = r.ReadInt32(), Word = r.ReadString(), Starter = r.ReadBoolean(),
-            Minted = r.ReadBoolean(), Bling = r.ReadBoolean(), Mastered=r.ReadBoolean(), Semantic=r.ReadBoolean(), HasSnapshot=r.ReadBoolean() };
+        var i = new ItemState { Id = r.ReadInt32(), Word = r.ReadString() };
+        byte starter = r.ReadByte();
+        if (starter != 0 && starter != 1 && starter != 3 && starter != 5) throw new InvalidDataException();
+        i.Starter = starter != 0;
+        i.BasicTower = starter == 3;
+        i.BasicHarvester = starter == 5;
+        i.Minted = r.ReadBoolean(); i.Bling = r.ReadBoolean(); i.Mastered = r.ReadBoolean();
+        i.Semantic = r.ReadBoolean(); i.HasSnapshot = r.ReadBoolean();
         if (i.Word.Length < 1 || i.Word.Length > 64) throw new InvalidDataException();
         for (int k = 0; k < i.Buffs.Length; k++) i.Buffs[k] = Board.Number(r);
         for (int k=Board.Count(r,64); k>0; k--) i.Entries.Add((r.ReadChar(),r.ReadString(),Board.Number(r)));
