@@ -29,13 +29,10 @@ public sealed partial class Plugin
     };
     static readonly AccessTools.FieldRef<Enemy, float>[] deadlineRefs = CreateDeadlineRefs();
     static readonly Func<Enemy, IList> enemyDots = GameBindings.MakeGetter<Enemy, IList>("_dots");
-    static readonly Func<object> createDot;
+    static readonly Func<float, float, Building, object> makeDot;
     static readonly Func<object, float> getDotDps;
-    static readonly Action<object, float> setDotDps;
     static readonly Func<object, float> getDotUntil;
-    static readonly Action<object, float> setDotUntil;
     static readonly Func<object, Building> getDotSrc;
-    static readonly Action<object, Building> setDotSrc;
     static readonly Func<UnityEngine.Object, Color> getLabelColor;
     static readonly Action<UnityEngine.Object, Color> setLabelColor;
 
@@ -56,36 +53,63 @@ public sealed partial class Plugin
     static Plugin()
     {
         var dotType = AccessTools.Inner(typeof(Enemy), "Dot");
-        var ctor = dotType.GetConstructor(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
-        var dmNew = new DynamicMethod("NewDot", typeof(object), Type.EmptyTypes, typeof(Plugin).Module, true);
-        var ilNew = dmNew.GetILGenerator();
-        ilNew.Emit(OpCodes.Newobj, ctor);
-        ilNew.Emit(OpCodes.Ret);
-        createDot = (Func<object>)dmNew.CreateDelegate(typeof(Func<object>));
+        var dpsField = AccessTools.Field(dotType, "dps");
+        var untilField = AccessTools.Field(dotType, "until");
+        var srcField = AccessTools.Field(dotType, "src");
 
-        (Func<object, T>, Action<object, T>) MakeObjField<T>(FieldInfo fi)
+        var dmNew = new DynamicMethod("MakeDot", typeof(object), new[] { typeof(float), typeof(float), typeof(Building) }, typeof(Plugin).Module, true);
+        var ilNew = dmNew.GetILGenerator();
+        var local = ilNew.DeclareLocal(dotType);
+        if (dotType.IsValueType)
+        {
+            ilNew.Emit(OpCodes.Ldloca_S, local);
+            ilNew.Emit(OpCodes.Initobj, dotType);
+            ilNew.Emit(OpCodes.Ldloca_S, local);
+            ilNew.Emit(OpCodes.Ldarg_0);
+            ilNew.Emit(OpCodes.Stfld, dpsField);
+            ilNew.Emit(OpCodes.Ldloca_S, local);
+            ilNew.Emit(OpCodes.Ldarg_1);
+            ilNew.Emit(OpCodes.Stfld, untilField);
+            ilNew.Emit(OpCodes.Ldloca_S, local);
+            ilNew.Emit(OpCodes.Ldarg_2);
+            ilNew.Emit(OpCodes.Stfld, srcField);
+            ilNew.Emit(OpCodes.Ldloc_0);
+            ilNew.Emit(OpCodes.Box, dotType);
+        }
+        else
+        {
+            var ctor = dotType.GetConstructor(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+            ilNew.Emit(OpCodes.Newobj, ctor);
+            ilNew.Emit(OpCodes.Stloc_0);
+            ilNew.Emit(OpCodes.Ldloc_0);
+            ilNew.Emit(OpCodes.Ldarg_0);
+            ilNew.Emit(OpCodes.Stfld, dpsField);
+            ilNew.Emit(OpCodes.Ldloc_0);
+            ilNew.Emit(OpCodes.Ldarg_1);
+            ilNew.Emit(OpCodes.Stfld, untilField);
+            ilNew.Emit(OpCodes.Ldloc_0);
+            ilNew.Emit(OpCodes.Ldarg_2);
+            ilNew.Emit(OpCodes.Stfld, srcField);
+            ilNew.Emit(OpCodes.Ldloc_0);
+        }
+        ilNew.Emit(OpCodes.Ret);
+        makeDot = (Func<float, float, Building, object>)dmNew.CreateDelegate(typeof(Func<float, float, Building, object>));
+
+        Func<object, T> MakeObjFieldGetter<T>(FieldInfo fi)
         {
             var dmGet = new DynamicMethod("Get_" + fi.Name, typeof(T), new[] { typeof(object) }, typeof(Plugin).Module, true);
             var ilGet = dmGet.GetILGenerator();
             ilGet.Emit(OpCodes.Ldarg_0);
-            ilGet.Emit(OpCodes.Castclass, fi.DeclaringType);
+            if (fi.DeclaringType.IsValueType) ilGet.Emit(OpCodes.Unbox, fi.DeclaringType);
+            else ilGet.Emit(OpCodes.Castclass, fi.DeclaringType);
             ilGet.Emit(OpCodes.Ldfld, fi);
             ilGet.Emit(OpCodes.Ret);
-
-            var dmSet = new DynamicMethod("Set_" + fi.Name, typeof(void), new[] { typeof(object), typeof(T) }, typeof(Plugin).Module, true);
-            var ilSet = dmSet.GetILGenerator();
-            ilSet.Emit(OpCodes.Ldarg_0);
-            ilSet.Emit(OpCodes.Castclass, fi.DeclaringType);
-            ilSet.Emit(OpCodes.Ldarg_1);
-            ilSet.Emit(OpCodes.Stfld, fi);
-            ilSet.Emit(OpCodes.Ret);
-            return ((Func<object, T>)dmGet.CreateDelegate(typeof(Func<object, T>)),
-                    (Action<object, T>)dmSet.CreateDelegate(typeof(Action<object, T>)));
+            return (Func<object, T>)dmGet.CreateDelegate(typeof(Func<object, T>));
         }
 
-        (getDotDps, setDotDps) = MakeObjField<float>(AccessTools.Field(dotType, "dps"));
-        (getDotUntil, setDotUntil) = MakeObjField<float>(AccessTools.Field(dotType, "until"));
-        (getDotSrc, setDotSrc) = MakeObjField<Building>(AccessTools.Field(dotType, "src"));
+        getDotDps = MakeObjFieldGetter<float>(dpsField);
+        getDotUntil = MakeObjFieldGetter<float>(untilField);
+        getDotSrc = MakeObjFieldGetter<Building>(srcField);
 
         var labelType = AccessTools.Field(typeof(Enemy), "_label").FieldType;
         var tintProp = AccessTools.Property(labelType, "color");
@@ -272,12 +296,10 @@ public sealed partial class Plugin
         int count = Board.Count(r, 4096);
         for (int i = 0; i < count; i++)
         {
-            var dot = createDot();
-            setDotDps(dot, Board.Number(r));
-            setDotUntil(dot, Time.time + Board.Number(r));
+            float dps = Board.Number(r);
+            float until = Time.time + Board.Number(r);
             replicas.TryGetValue(r.ReadInt32(), out var src);
-            setDotSrc(dot, src);
-            dots?.Add(dot);
+            dots?.Add(makeDot(dps, until, src));
         }
         GameBindings.EnmSyncWadeLook(e);
     }
