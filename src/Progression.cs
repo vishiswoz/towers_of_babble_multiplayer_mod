@@ -46,9 +46,14 @@ public sealed partial class Plugin
     void StartAwards()
     {
         discoveries.Clear();
-        lan.Room.Team=new TeamPlay(run,LevelContext.SeedWord,lan.Room.Seats.Keys);
-        lan.Room.DescribePreview=DescribePreview;
-        dismissedResults=0;
+        lan.Room.Team = new TeamPlay(run, LevelContext.SeedWord, lan.Room.Seats.Keys);
+        lan.Room.DescribePreview = DescribePreview;
+        lan.Room.OnCancelWave = CancelWaveTimer;
+        lan.Room.OnDraftPick = (id, opt) =>
+        {
+            if (lan.Room.Team != null) ExecuteTeamChoice(lan.Room.Team, opt, id);
+        };
+        dismissedResults = 0;
         cursorMotion.Clear();
         lan.Room.Awards=new RunAwards { Run=run,Level=LevelContext.SeedWord,
             Loadout=LevelContext.Loadout.Where(w=>!string.IsNullOrEmpty(w))

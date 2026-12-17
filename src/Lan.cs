@@ -272,6 +272,21 @@ internal sealed class Lan : IDisposable
         else Send(message);
     }
 
+    public void CancelWave()
+    {
+        if (!Connected) return;
+        if (Hosting) Room.Command(1, "!cancel_wave");
+        else Send("!cancel_wave");
+    }
+
+    public void PickDraft(int option)
+    {
+        if (!Connected) return;
+        string message = "!draft," + option;
+        if (Hosting) Room.Command(1, message);
+        else Send(message);
+    }
+
     public void Command(string action)
     {
         if (!Connected) return;

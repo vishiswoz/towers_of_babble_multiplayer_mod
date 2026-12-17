@@ -109,6 +109,8 @@ public sealed partial class Plugin
                 GameBindings.GcReturnPending(game);
                 if (GameBindings.GcMoving(game)) GameBindings.GcCancelMove(game);
                 GameBindings.GcReturnStaging(game);
+                GameBindings.GcHintPaid(game) = 0;
+                if (game.HintOpen) game.CloseHint();
             }
             WaveState.Current = room.Prep ? WaveState.Phase.Prep : WaveState.Phase.Combat;
             WaveState.CombatTime = b.CombatTime;

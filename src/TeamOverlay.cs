@@ -26,7 +26,7 @@ public sealed partial class Plugin
     readonly Dictionary<int, Vector3> cursorMotion = new Dictionary<int, Vector3>();
     int dismissedResults;
     float teamScale = 1;
-    Rect voteBounds, resultsBounds;
+    Rect voteBounds, timerBounds, resultsBounds;
     GUIStyle teamText;
     Texture2D cursorIcon;
 
@@ -92,6 +92,7 @@ public sealed partial class Plugin
     void DrawTeam(float width, float height, float scale)
     {
         voteBounds = default;
+        timerBounds = default;
         resultsBounds = default;
         teamScale = scale;
         if (lan == null || !lan.Connected || lan.Room.Team == null) return;
@@ -103,11 +104,57 @@ public sealed partial class Plugin
             return;
         }
         if (!LevelContext.InLevel || lan.Room.Level == "" || LevelBuildIn.Blocking || EscapeMenu.Open) return;
-        if (!visible && (team.Title == "" || team.PurchasePoll) && Event.current.type == EventType.Repaint && Camera.main && MapGrid.Active != null)
+        if (!visible && team.Title == "" && Event.current.type == EventType.Repaint && Camera.main && MapGrid.Active != null)
             DrawMarkers(team, Camera.main, MapGrid.Active, width, height, scale);
-        bool showPoll = team.Choices.Length > 0 && (!team.PurchasePoll || visible || team.Votes.Count > 0);
-        if (showPoll)
-            DrawVote(team, width, height);
+        if (lan.Room.Prep && team.WaveTimer > 0)
+            DrawWaveTimer(team, width);
+        if (team.Choices.Length > 0)
+            DrawDraft(team, width, height);
+    }
+
+    void DrawWaveTimer(TeamPlay team, float width)
+    {
+        float w = 390, h = 92;
+        float x = (width - w) / 2f, y = 10;
+        Color accent = team.WaveTimer <= 5 ? PlayerColor(3) : PlayerColor(team.WaveTimerBy > 0 ? team.WaveTimerBy : 1);
+        timerBounds = new Rect(x, y, w, h);
+        Plate(timerBounds, accent);
+
+        string starter = team.WaveTimerBy > 0 ? $" (P{team.WaveTimerBy})" : "";
+        TextAt(new Rect(x + 14, y + 6, w - 28, 24), $"Wave starting in {team.WaveTimer}s{starter}", 16, accent, TextAnchor.MiddleCenter);
+
+        var connected = lan.Room.Seats.Where(s => s.Value.Connected).OrderBy(s => s.Key).ToArray();
+        float slotW = (w - 28) / Math.Max(1, connected.Length);
+        for (int i = 0; i < connected.Length; i++)
+        {
+            int id = connected[i].Key;
+            bool ready = connected[i].Value.Ready;
+            TextAt(new Rect(x + 14 + i * slotW, y + 32, slotW, 20),
+                $"P{id} {(ready ? "✓" : "…")}", 12, ready ? PlayerColor(id) : muted, TextAnchor.MiddleCenter);
+        }
+
+        bool amReady = lan.Room.Seats.TryGetValue(lan.Me, out var mine) && mine.Ready;
+        if (!amReady)
+        {
+            if (GUI.Button(new Rect(x + 16, y + 56, 172, 26), "Ready now"))
+            {
+                if (lan.Hosting)
+                {
+                    lan.Room.Seats[1].Ready = true;
+                }
+                else
+                {
+                    lan.Command("+");
+                }
+            }
+            if (GUI.Button(new Rect(x + 202, y + 56, 172, 26), "Cancel timer"))
+                lan.CancelWave();
+        }
+        else
+        {
+            if (GUI.Button(new Rect(x + 95, y + 56, 200, 26), "Cancel wave timer"))
+                lan.CancelWave();
+        }
     }
 
     void DrawMarkers(TeamPlay team, Camera camera, MapGrid grid, float width, float height, float scale)
@@ -182,51 +229,27 @@ public sealed partial class Plugin
         }
     }
 
-    void DrawVote(TeamPlay team, float width, float height)
+    void DrawDraft(TeamPlay team, float width, float height)
     {
-        var connectedIds = lan.Room.Seats.Where(s => s.Value.Connected).Select(s => s.Key);
-        team.ResolveVote(connectedIds, out _, out bool tied);
-        bool showTieBreak = lan.Hosting && tied && !team.PurchasePoll;
-        float h = (showTieBreak ? 114 : 82) + team.Choices.Length * 36;
+        float h = 82 + team.Choices.Length * 36;
         float x = width - 324;
         float y = Mathf.Max(8, Mathf.Min(112, height - h - 8));
         Color mine = PlayerColor(lan.Me);
         voteBounds = new Rect(x, y, 306, h);
         Plate(voteBounds, mine);
-        TextAt(new Rect(x + 14, y + 7, 275, 25), team.Title + "   /   Team vote", 16, paper);
-        TextAt(new Rect(x + 14, y + 32, 286, 18),
-            tied ? "Tied! Change vote to break tie." : "Vote together — majority decides.",
-            12, tied ? PlayerColor(1) : muted);
-        team.Votes.TryGetValue(lan.Me, out int selected);
+        TextAt(new Rect(x + 14, y + 7, 275, 25), team.Title + "   /   Shared draft", 16, paper);
+        TextAt(new Rect(x + 14, y + 32, 286, 18), "Anyone can click an option.", 12, muted);
         for (int i = 0; i < team.Choices.Length; i++)
         {
             int option = i + 1;
             var row = new Rect(x + 10, y + 54 + i * 36, 286, 32);
-            bool active = option == selected;
-            Fill(row, active ? new Color(mine.r, mine.g, mine.b, .20f) :
-                new Color(1, 1, 1, row.Contains(Event.current.mousePosition) ? .15f : .06f));
-            if (active) Fill(new Rect(row.x, row.y, 3, row.height), mine);
-            int voters = 0;
-            for (int id = 1; id <= Room.MaxPlayers; id++)
-                if (team.Votes.TryGetValue(id, out int vote) && vote == option)
-                {
-                    var stamp = new Rect(row.xMax - 22 - 19 * voters++, row.y + 7, 17, 18);
-                    Fill(stamp, PlayerColor(id));
-                    TextAt(stamp, id.ToString(), 12, ink, TextAnchor.MiddleCenter);
-                }
+            bool hover = row.Contains(Event.current.mousePosition);
+            Fill(row, new Color(1, 1, 1, hover ? .18f : .07f));
             string label = team.Choices[i];
-            TextAt(new Rect(row.x + 9, row.y, 270 - 19 * voters, 32), label, label.Length > 25 ? 11 : 13, active ? mine : paper);
-            if (GUI.Button(row, "", GUIStyle.none)) lan.Vote(active ? 0 : option);
+            TextAt(new Rect(row.x + 9, row.y, 268, 32), label, label.Length > 25 ? 11 : 13, hover ? mine : paper);
+            if (GUI.Button(row, "", GUIStyle.none)) lan.PickDraft(option);
         }
-        if (showTieBreak)
-        {
-            bool hostVoted = team.Votes.TryGetValue(1, out int hostOption) && hostOption > 0;
-            GUI.enabled = hostVoted;
-            if (GUI.Button(new Rect(x + 10, y + h - 52, 286, 26), hostVoted ? "Break tie (pick host vote)" : "Vote to break tie"))
-                ExecuteTeamChoice(team, hostOption);
-            GUI.enabled = true;
-        }
-        TextAt(new Rect(x + 14, y + h - 21, 280, 18), "P" + lan.Me + "   ·   Select again to withdraw", 11, mine);
+        TextAt(new Rect(x + 14, y + h - 21, 280, 18), "Shared resources · first click applies", 11, muted);
     }
 
     void DrawResults(TeamPlay team, float width, float height)

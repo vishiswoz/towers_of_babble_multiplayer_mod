@@ -30,12 +30,11 @@ Press **F8** at any time to open or hide the room panel.
 - **Private racks, shared board:** Everyone gets their own letter rack and inventory, while placing onto the shared map.
 - **Ownership:** Numbered badges and colors identify who built what (**P1** gold, **P2** blue, **P3** pink, **P4** green). Only a building's owner can move, sell, or change its targeting; any teammate can attach modifiers to it.
 - **Teammate cursors:** Live cursors and translucent placement/move previews appear during preparation without reserving cells.
-- **Starting waves:** Guests use the normal wave start button (or **F8 → Ready up**) to vote ready. Once everyone is ready, the host starts the wave.
+- **Starting waves:** Clicking **Start Wave** (or **F8 → Ready up**) marks you ready and starts a **30-second countdown** banner at the top of the screen showing who is ready. Anyone can click **Ready now** to launch as soon as everyone is ready, or click **Cancel timer** to stop the countdown.
 
-### 4. Shared upgrades and cooperative voting
-- Wood, ore, and crystal balances and upgrades are shared across the team.
-- Open **F8** during preparation to propose the next shared purchase, or vote whenever an upgrade, relic, or quest draft opens.
-- **Majority decides** (unanimous in 2-player). Once reached, the chosen upgrade triggers automatically. Click your vote again to withdraw it; on a tied draft, players can switch votes or the host can break the tie.
+### 4. Shared resources, upgrades, and personal hints/rerolls
+- **Shared upgrades & drafts:** Wood, ore, and crystal balances and upgrades are shared across the team. Any player can click any upgrade button (rack, harvest, ore, crystal, relic, quests) or pick an option directly when a draft opens.
+- **Individual hints & rerolls:** Rack rerolls and letter hints track their cost escalation individually per player while spending from the shared pool.
 
 ### 5. Reconnects, victory, and solo progress
 - **Reconnects:** Dropped guests can reconnect automatically or via **F8 → Reconnect now** (or a fresh Steam invite). Their seat, rack, inventory, and buildings stay reserved while the team continues playing. If someone leaves permanently, the host can click **Take over P#'s buildings** in **F8**.

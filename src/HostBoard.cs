@@ -24,6 +24,10 @@ public sealed partial class Plugin
     readonly Dictionary<Building, int> replicaIds = new Dictionary<Building, int>();
     readonly Dictionary<int, Enemy> actors = new Dictionary<int, Enemy>();
     readonly Dictionary<int, UnitDef> stock = new Dictionary<int, UnitDef>();
+    readonly Dictionary<int, int> stockCount = new Dictionary<int, int>();
+    readonly Dictionary<int, int> guestRerollCost = new Dictionary<int, int>();
+    readonly Dictionary<int, int> guestHintsUsed = new Dictionary<int, int>();
+    readonly Dictionary<int, int> guestHintPaid = new Dictionary<int, int>();
     readonly Dictionary<int, string> signatures = new Dictionary<int, string>();
 
     static T Read<T>(object obj, string name) => GameBindings.Read<T>(obj, name);
@@ -36,7 +40,10 @@ public sealed partial class Plugin
         replicas.Clear(); replicaIds.Clear(); actors.Clear(); enemyMotion.Clear();
         shots.Clear(); inspected.Clear();
         stock.Clear(); signatures.Clear();
+        guestRerollCost.Clear(); guestHintsUsed.Clear(); guestHintPaid.Clear();
         itemSerial = 0;
+        waveTimerEnd = default;
+        waveTimerBy = 0;
         lastFrame = null;
         lastRack = null;
         waiting = -1;
@@ -113,7 +120,6 @@ public sealed partial class Plugin
             Choice = DraftSummary(),
             Players = ActivePlayers,
             Wave = GameBindings.WmWave(waves),
-            Reroll = GameBindings.GcRerollCost(game),
             RackCapacity = game.RackCapacity,
             Wood = game.Store.Get("wood"),
             Ore = game.Store.Get("ore"),
@@ -169,7 +175,10 @@ public sealed partial class Plugin
         byte[] shared = bld.EncodeShared();
         foreach (var pair in bags)
             if (lan.Room.Seats.TryGetValue(pair.Key, out var seat))
-                seat.Frame = Board.EncodeForGuest(shared, pair.Value.Select(Describe));
+            {
+                int reroll = guestRerollCost.TryGetValue(pair.Key, out int rc) ? rc : 0;
+                seat.Frame = Board.EncodeForGuest(shared, pair.Value.Select(Describe), reroll);
+            }
     }
 
     // Resolve one remote action synchronously in its player's inventory. Never
@@ -184,6 +193,7 @@ public sealed partial class Plugin
         var fields = new[] { "_pending", "_ghost", "_moving", "_selected", "_grabCandidate" };
         var saved = new object[fields.Length];
         for (int k = 0; k < fields.Length; k++) saved[k] = Read<object>(game, fields[k]);
+        int hostReroll = GameBindings.GcRerollCost(game);
         remoteAction = true;
         actingPlayer = id;
         inventory.Clear();
@@ -192,14 +202,79 @@ public sealed partial class Plugin
         {
             foreach (var f in fields) Write(game, f, null);
             bool ok = false;
-            if (command[0] != '@' && command != "!roll")
-                return hand.Submit(game, command, true);
+            if (command[0] != '@' && command[0] != '!')
+            {
+                ok = hand.Submit(game, command, true);
+                if (ok) guestHintPaid[id] = 0;
+                return ok;
+            }
+            if (command == "!hint")
+            {
+                int used = guestHintsUsed.TryGetValue(id, out int u) ? u : 0;
+                if (used >= RackHint.Costs.Length) return false;
+                int cost = Price(RackHint.Costs[used]);
+                if (cost > 0 && !game.Store.Take("crystal", cost)) return false;
+                guestHintsUsed[id] = used + 1;
+                guestHintPaid[id] = cost;
+                return true;
+            }
+            if (command == "!hint_refund")
+            {
+                if (guestHintPaid.TryGetValue(id, out int paid) && paid > 0)
+                {
+                    game.Store.Refund("crystal", paid);
+                    guestHintPaid[id] = 0;
+                    if (guestHintsUsed.TryGetValue(id, out int u) && u > 0)
+                        guestHintsUsed[id] = u - 1;
+                    return true;
+                }
+                return false;
+            }
+            if (command == "!buy_rack")
+            {
+                if (!game.CanBuyRackUpgrade) return false;
+                game.UIBuyRackUpgrade();
+                return true;
+            }
+            if (command == "!buy_harvest")
+            {
+                if (!game.CanBuyHarvestUpgrade) return false;
+                game.UIBuyHarvestUpgrade();
+                return true;
+            }
+            if (command == "!buy_ore")
+            {
+                if (game.Store.Get("ore") < game.NextOreUpgradeCost) return false;
+                Call(game, "OpenCards", false, false);
+                return true;
+            }
+            if (command == "!buy_crystal")
+            {
+                if (!game.CanBuyCrystalUpgrade) return false;
+                game.UIBuyCrystalUpgrade();
+                return true;
+            }
+            if (command == "!buy_relic")
+            {
+                if (!game.CanBuyRelic) return false;
+                game.UIBuyRelic();
+                return true;
+            }
+            if (command.StartsWith("!quest,", StringComparison.Ordinal))
+            {
+                if (!int.TryParse(command.Substring(7), out int qIdx) || qIdx < 0 || qIdx >= Quests.All.Count)
+                    return false;
+                game.UIClaimQuest(Quests.All[qIdx]);
+                return true;
+            }
             hand.WithHand(game, () =>
             {
                 if (command == "!roll")
                 {
+                    GameBindings.GcRerollCost(game) = guestRerollCost.TryGetValue(id, out int rc) ? rc : 0;
                     if (!game.CanRerollRack) return;
                     game.UIRerollRack();
+                    guestRerollCost[id] = GameBindings.GcRerollCost(game);
                     ok = true;
                 }
                 else if (BuildAction.Parse(command, out var action))
@@ -209,6 +284,7 @@ public sealed partial class Plugin
         }
         finally
         {
+            GameBindings.GcRerollCost(game) = hostReroll;
             remoteAction = false;
             actingPlayer = 1;
             bag.Clear();

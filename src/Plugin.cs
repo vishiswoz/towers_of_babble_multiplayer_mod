@@ -24,9 +24,11 @@ public sealed partial class Plugin : BaseUnityPlugin
     GameController pricedLevel;
     WaveManager waves;
     GameController game;
-    bool visible;
+    bool visible, forceStartWave;
     string address = "127.0.0.1", pin = "", status = "";
     float nextBroadcast;
+    DateTime waveTimerEnd;
+    int waveTimerBy;
     Rect panel = new Rect(0, 52, 360, 440);
     bool positioned;
     GUIStyle launcher;
@@ -132,6 +134,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     static bool AllowWave(WaveManager __instance)
     {
         var p = instance;
+        if (p && p.forceStartWave) return true;
         if (p && p.guestScene) { p.Vote(); return false; }
         if (!p || p.lan == null || !p.lan.Hosting || LevelContext.TutorialLevel) return true;
         // These modes chain waves automatically without a planning break.
@@ -140,11 +143,104 @@ public sealed partial class Plugin : BaseUnityPlugin
         p.lan.Room.Seats[1].Ready = true;
         if (p.waves == __instance && p.lan.Room.Unanimous)
         {
+            p.waveTimerEnd = default;
+            p.waveTimerBy = 0;
+            if (p.lan.Room.Team != null) p.lan.Room.Team.WaveTimer = p.lan.Room.Team.WaveTimerBy = 0;
             p.lan.Room.Reset();
             return true;
         }
-        p.Toast("Waiting for teammates to click Start Wave. F8 for room.");
+        if (p.waveTimerEnd == default)
+        {
+            p.waveTimerEnd = DateTime.UtcNow.AddSeconds(30);
+            p.waveTimerBy = 1;
+            p.Toast("Wave starting in 30s. Teammates can Ready up or Cancel.");
+        }
+        else
+        {
+            int left = Math.Max(1, (int)Math.Ceiling((p.waveTimerEnd - DateTime.UtcNow).TotalSeconds));
+            p.Toast($"Wave starting in {left}s. Waiting for teammates or Cancel.");
+        }
         return false;
+    }
+
+    void CancelWaveTimer(int byPlayer)
+    {
+        waveTimerEnd = default;
+        waveTimerBy = 0;
+        foreach (var seat in lan.Room.Seats.Values)
+            seat.Ready = false;
+        if (lan.Room.Team != null)
+        {
+            lan.Room.Team.WaveTimer = 0;
+            lan.Room.Team.WaveTimerBy = 0;
+        }
+        Toast($"P{byPlayer} cancelled the wave timer.");
+    }
+
+    void UpdateWaveTimer()
+    {
+        var team = lan?.Room.Team;
+        if (team == null || hands.Count == 0 || !waves || !game) return;
+        if (!waves.InPrep || waves.GameOver || waves.DangerMode || waves.Endless)
+        {
+            waveTimerEnd = default;
+            waveTimerBy = 0;
+            team.WaveTimer = 0;
+            team.WaveTimerBy = 0;
+            return;
+        }
+        bool modalBlocked = EscapeMenu.Open || game.ChoiceModalOpen || GameBindings.GcQuestClaim(game) != null;
+        if (lan.Room.Unanimous && !modalBlocked)
+        {
+            waveTimerEnd = default;
+            waveTimerBy = 0;
+            team.WaveTimer = 0;
+            team.WaveTimerBy = 0;
+            lan.Room.Reset();
+            forceStartWave = true;
+            try { GameBindings.WmStartWave(waves); }
+            finally { forceStartWave = false; }
+            return;
+        }
+        int firstReady = 0;
+        foreach (var pair in lan.Room.Seats)
+        {
+            if (pair.Value.Connected && pair.Value.Ready) { firstReady = pair.Key; break; }
+        }
+        if (firstReady == 0)
+        {
+            waveTimerEnd = default;
+            waveTimerBy = 0;
+            team.WaveTimer = 0;
+            team.WaveTimerBy = 0;
+            return;
+        }
+        if (waveTimerEnd == default)
+        {
+            waveTimerEnd = DateTime.UtcNow.AddSeconds(30);
+            waveTimerBy = firstReady;
+        }
+        double remaining = (waveTimerEnd - DateTime.UtcNow).TotalSeconds;
+        if (remaining <= 0)
+        {
+            if (modalBlocked)
+            {
+                team.WaveTimer = 1;
+                team.WaveTimerBy = waveTimerBy;
+                return;
+            }
+            waveTimerEnd = default;
+            waveTimerBy = 0;
+            team.WaveTimer = 0;
+            team.WaveTimerBy = 0;
+            lan.Room.Reset();
+            forceStartWave = true;
+            try { GameBindings.WmStartWave(waves); }
+            finally { forceStartWave = false; }
+            return;
+        }
+        team.WaveTimer = Math.Min(30, Math.Max(1, (int)Math.Ceiling(remaining)));
+        team.WaveTimerBy = waveTimerBy;
     }
 
     void Observe(bool process = false)
@@ -187,7 +283,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         bool resolved = SyncGuests(process);
         if (process && hands.Count > 0)
         {
-            ProcessTeamVote();
+            UpdateWaveTimer();
             if (resolved || Time.realtimeSinceStartup >= nextBroadcast)
             {
                 PublishBoard();
@@ -308,7 +404,9 @@ public sealed partial class Plugin : BaseUnityPlugin
         liveScore = 0;
         changedRelics = false;
         resetVote = false;
-        executingTeamVote = false;
+        forceStartWave = false;
+        waveTimerEnd = default;
+        waveTimerBy = 0;
         actingPlayer = 1;
         invitedIdentity = null;
         dismissedResults = 0;

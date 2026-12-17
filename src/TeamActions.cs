@@ -15,7 +15,7 @@ namespace SharedKingdom;
 public sealed partial class Plugin
 {
     int actingPlayer = 1;
-    bool resetVote, executingTeamVote;
+    bool resetVote;
 
     static Contribution Actor
     {
@@ -51,7 +51,8 @@ public sealed partial class Plugin
         if (!p || p.lan == null || Mouse.current == null) return true;
         Vector2 mouse = Mouse.current.position.ReadValue();
         var gui = new Vector2(mouse.x, Screen.height - mouse.y) / p.teamScale;
-        return !p.voteBounds.Contains(gui) && !p.resultsBounds.Contains(gui) && (!p.visible || !p.panel.Contains(gui));
+        return !p.voteBounds.Contains(gui) && !p.timerBounds.Contains(gui) &&
+            !p.resultsBounds.Contains(gui) && (!p.visible || !p.panel.Contains(gui));
     }
 
     static void RecordWord(string __0) => Actor?.Spell(__0);
@@ -72,110 +73,60 @@ public sealed partial class Plugin
     }
     static void RefreshVote() { if (Actor != null) instance.resetVote = true; }
 
-    void ProcessTeamVote()
+    void ExecuteTeamChoice(TeamPlay team, int option, int byPlayer = 1)
     {
-        var team = lan?.Room.Team;
-        if (team == null || team.Finished || team.Choices.Length == 0 || !game || !waves || !waves.InPrep) return;
+        if (option < 1 || option > team.Choices.Length || !game || !waves || !waves.InPrep) return;
         if (EscapeMenu.Open || GameBindings.GcQuestClaim(game) != null) return;
-        var connected = lan.Room.Seats.Where(s => s.Value.Connected).Select(s => s.Key);
-        if (!team.ResolveVote(connected, out int winner, out _)) return;
-        ExecuteTeamChoice(team, winner);
-    }
-
-    void ExecuteTeamChoice(TeamPlay team, int option)
-    {
-        if (option < 1 || option > team.Choices.Length) return;
         string chosenLabel = team.Choices[option - 1];
-        if (team.PurchasePoll && chosenLabel == "Save resources") return;
-
         bool executed = false;
-        executingTeamVote = true;
-        try
+
+        if (Relics.DraftOpen)
         {
-            if (Relics.DraftOpen)
+            var slots = new List<int>();
+            for (int i = 0; i < Relics.Offer.Length; i++)
+                if (Relics.Offer[i] != null) slots.Add(i);
+            int idx = option - 1;
+            if (idx < slots.Count) { Relics.Pick(slots[idx]); executed = true; }
+            else if (idx == slots.Count && Relics.CanRerollOffer) { Relics.RerollOffer(); executed = true; }
+        }
+        else if (game.LetterDraftOpen)
+        {
+            var slots = new List<int>();
+            for (int i = 0; i < game.LetterDraftCount; i++)
+                if (game.TryGetLetterDraftSlot(i, out _)) slots.Add(i);
+            int idx = option - 1;
+            if (idx < slots.Count) { game.LetterDraftTake(slots[idx]); executed = true; }
+        }
+        else if (GameBindings.GcCardOpen(game))
+        {
+            int cardCount = GameBindings.GcCardCount(game);
+            int idx = option - 1;
+            if (idx < cardCount) { GameBindings.GcApplyCard(game, idx); executed = true; }
+            else if (idx == cardCount && cardCount == 1 && !GameBindings.GcCardRerolled(game)[0])
             {
-                var slots = new List<int>();
-                for (int i = 0; i < Relics.Offer.Length; i++)
-                    if (Relics.Offer[i] != null) slots.Add(i);
-                int idx = option - 1;
-                if (idx < slots.Count) { Relics.Pick(slots[idx]); executed = true; }
-                else if (idx == slots.Count && Relics.CanRerollOffer) { Relics.RerollOffer(); executed = true; }
-            }
-            else if (game.LetterDraftOpen)
-            {
-                var slots = new List<int>();
-                for (int i = 0; i < game.LetterDraftCount; i++)
-                    if (game.TryGetLetterDraftSlot(i, out _)) slots.Add(i);
-                int idx = option - 1;
-                if (idx < slots.Count) { game.LetterDraftTake(slots[idx]); executed = true; }
-            }
-            else if (GameBindings.GcCardOpen(game))
-            {
-                int cardCount = GameBindings.GcCardCount(game);
-                int idx = option - 1;
-                if (idx < cardCount) { GameBindings.GcApplyCard(game, idx); executed = true; }
-                else if (idx == cardCount && cardCount == 1 && !GameBindings.GcCardRerolled(game)[0])
-                {
-                    GameBindings.GcRerollCard(game, 0);
-                    executed = true;
-                }
-            }
-            else if (game.QuestCardsOpen)
-            {
-                var slots = new List<int>();
-                int qcCount = GameBindings.GcQcValue(game).Length;
-                for (int i = 0; i < qcCount; i++)
-                    if (game.TryGetQuestCardSlot(i, out _)) slots.Add(i);
-                int idx = option - 1;
-                if (idx < slots.Count) { game.QuestCardTake(slots[idx]); executed = true; }
-            }
-            else if (game.QuestChoiceOpen)
-            {
-                if (option == 1) { game.QuestChoicePickGlobal(); executed = true; }
-                else if (option == 2 && game.QuestSlotUpgradeAvailable) { game.QuestChoicePickSlot(); executed = true; }
-            }
-            else if (team.PurchasePoll && !game.ChoiceModalOpen)
-            {
-                switch (option)
-                {
-                    case 1:
-                        if (game.CanBuyRackUpgrade) { game.UIBuyRackUpgrade(); executed = true; }
-                        break;
-                    case 2:
-                        if (game.CanBuyHarvestUpgrade) { game.UIBuyHarvestUpgrade(); executed = true; }
-                        break;
-                    case 3:
-                        if (game.Store.Get("ore") >= game.NextOreUpgradeCost)
-                        {
-                            Call(game, "OpenCards", false, false);
-                            executed = true;
-                        }
-                        break;
-                    case 4:
-                        if (game.CanBuyCrystalUpgrade) { game.UIBuyCrystalUpgrade(); executed = true; }
-                        break;
-                    case 5:
-                        if (game.CanBuyRelic) { game.UIBuyRelic(); executed = true; }
-                        break;
-                }
-                if (!executed)
-                {
-                    Toast("Not enough resources for voted upgrade: " + chosenLabel);
-                    team.Votes.Clear();
-                    return;
-                }
+                GameBindings.GcRerollCard(game, 0);
+                executed = true;
             }
         }
-        finally
+        else if (game.QuestCardsOpen)
         {
-            executingTeamVote = false;
+            var slots = new List<int>();
+            int qcCount = GameBindings.GcQcValue(game).Length;
+            for (int i = 0; i < qcCount; i++)
+                if (game.TryGetQuestCardSlot(i, out _)) slots.Add(i);
+            int idx = option - 1;
+            if (idx < slots.Count) { game.QuestCardTake(slots[idx]); executed = true; }
+        }
+        else if (game.QuestChoiceOpen)
+        {
+            if (option == 1) { game.QuestChoicePickGlobal(); executed = true; }
+            else if (option == 2 && game.QuestSlotUpgradeAvailable) { game.QuestChoicePickSlot(); executed = true; }
         }
 
         if (executed)
         {
             resetVote = true;
-            team.Votes.Clear();
-            Toast("Team chose: " + chosenLabel);
+            Toast($"P{byPlayer} picked: {chosenLabel}");
         }
     }
 
@@ -243,7 +194,7 @@ public sealed partial class Plugin
         var grid = MapGrid.Active;
         if (!game || grid == null || visible || !Application.isFocused || EscapeMenu.Open ||
             !LevelContext.InLevel || LevelBuildIn.Blocking || Mouse.current == null ||
-            (team.Title != "" && !team.PurchasePoll) || (!lan.Hosting && lastFrame == null)) return;
+            team.Title != "" || (!lan.Hosting && lastFrame == null)) return;
         Vector2 screen = Mouse.current.position.ReadValue();
         if (screen.x < 0 || screen.y < 0 || screen.x >= Screen.width || screen.y >= Screen.height ||
             GameBindings.GcPointerOverHud(game, screen)) return;

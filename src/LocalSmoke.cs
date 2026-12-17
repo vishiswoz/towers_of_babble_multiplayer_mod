@@ -172,7 +172,7 @@ public sealed partial class Plugin
                 throw new Exception("starter roundtrip");
         }
         Logger.LogInfo($"SMOKE independent opening inventories with {starterCount} granted starters each");
-        if(!probe.Room.Team.PurchasePoll) throw new Exception("missing purchase poll");
+        if(probe.Room.Team==null) throw new Exception("missing team");
         visible=true;
         lan.Vote(2);
         probe.Vote(2);
@@ -281,17 +281,12 @@ public sealed partial class Plugin
         if(!probe.Room.State.Buildings.Any(t=>t.Mods.Count==1)) throw new Exception("modifier "+probe.Room.Seats[2].Feedback);
         Logger.LogInfo("SMOKE guest modifier linked to teammate on host");
         foreach(var key in currencies) game.Store.Add(key,2000);
-        executingTeamVote = true;
-        try
-        {
-            Call(game,"BuyHarvestUpgrade");
-            Call(game,"BuyRackUpgrade");
-            Call(game,"OpenCards",false,false);
-            if(DraftSummary().Length==0) throw new Exception("ore offer");
-            Call(game,"ApplyCard",0);
-            Call(game,"OpenCards",true,false);
-        }
-        finally { executingTeamVote = false; }
+        Call(game,"BuyHarvestUpgrade");
+        Call(game,"BuyRackUpgrade");
+        Call(game,"OpenCards",false,false);
+        if(DraftSummary().Length==0) throw new Exception("ore offer");
+        Call(game,"ApplyCard",0);
+        Call(game,"OpenCards",true,false);
         if(!game.LetterDraftOpen || DraftSummary().Length==0) throw new Exception("crystal offer");
         for(int i=0;i<12;i++){probe.Tick();yield return new WaitForSecondsRealtime(.03f);}
         if(probe.Room.Team.Title!="Crystal" || probe.Room.Team.Choices.Length<1) throw new Exception("card options");
@@ -306,9 +301,7 @@ public sealed partial class Plugin
         ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(testRoot,"vote.png"));
         yield return null;
         Logger.LogInfo("SMOKE private rack, placement, move previews and draft voting OK");
-        executingTeamVote = true;
-        try { Call(game,"ApplyCard",0); }
-        finally { executingTeamVote = false; }
+        Call(game,"ApplyCard",0);
         if(game.OreDraftsOpened!=1 || game.CrystalDraftsOpened!=1 || RunBuffs.HarvestAmountWood<1)
             throw new Exception("host upgrade purchases");
         if(!Relics.Grant("poetic")) throw new Exception("relic");

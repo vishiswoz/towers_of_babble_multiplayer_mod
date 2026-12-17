@@ -123,7 +123,6 @@ internal sealed class Board
         w.Write(Run); w.Write(Players); w.Write(Wave); w.Write(RackCapacity);
         w.Write(Wood); w.Write(Ore); w.Write(Crystal);
         w.Write(RackUpgrades); w.Write(HarvestUpgrades); w.Write(CrystalUpgrades);
-        w.Write(Reroll);
         w.Write(CombatTime); w.Write(Duration); w.Write(Choice); Block(w, Team);
         w.Write(Letters.Count);
         foreach (var pair in Letters)
@@ -154,18 +153,19 @@ internal sealed class Board
         return stream.ToArray();
     }
 
-    public static string EncodeForGuest(byte[] shared, IEnumerable<ItemState> personal)
+    public static string EncodeForGuest(byte[] shared, IEnumerable<ItemState> personal, int reroll = 0)
     {
         using var stream = new MemoryStream(shared.Length + 256);
         using var w = new BinaryWriter(stream, Encoding.UTF8, true);
         w.Write(shared, 0, shared.Length);
+        w.Write(reroll);
         foreach (var item in personal) { w.Write(true); item.Write(w); }
         w.Write(false);
         w.Flush();
         return Convert.ToBase64String(stream.GetBuffer(), 0, (int)stream.Length);
     }
 
-    public string Encode(IEnumerable<ItemState> personal) => EncodeForGuest(EncodeShared(), personal);
+    public string Encode(IEnumerable<ItemState> personal) => EncodeForGuest(EncodeShared(), personal, Reroll);
 
     internal static void WriteStats(BinaryWriter w, Dictionary<string,float> stats)
     {
@@ -205,7 +205,7 @@ internal sealed class Board
         var b = new Board { Run = r.ReadInt32(), Players = Count(r,Room.MaxPlayers), Wave = r.ReadInt32(),
             RackCapacity = Count(r, 45), Wood = r.ReadInt32(), Ore = r.ReadInt32(), Crystal = r.ReadInt32(),
             RackUpgrades = r.ReadInt32(), HarvestUpgrades = r.ReadInt32(), CrystalUpgrades = r.ReadInt32(),
-            Reroll=r.ReadInt32(), CombatTime = Number(r), Duration = Number(r), Choice=r.ReadString(), Team=Block(r,524288) };
+            CombatTime = Number(r), Duration = Number(r), Choice=r.ReadString(), Team=Block(r,524288) };
         if (b.Players < 1 || b.Choice.Length>512) throw new InvalidDataException();
         for (int k = Count(r,26); k > 0; k--)
             b.Letters.Add(r.ReadChar(), (r.ReadString(), Number(r),r.ReadInt32()));
@@ -223,6 +223,7 @@ internal sealed class Board
         for (int k = Count(r,16384); k > 0; k--)
             b.Enemies.Add(new Mob { Id = r.ReadInt32(), Kind = r.ReadInt32(), X = Number(r), Y = Number(r),
                 Health = Number(r), Max = Number(r), Effects=Block(r) });
+        b.Reroll = r.ReadInt32();
         while (r.ReadBoolean())
         {
             if (b.Hand.Count >= 1024) throw new InvalidDataException();

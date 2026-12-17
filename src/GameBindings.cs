@@ -91,6 +91,8 @@ internal static class GameBindings
     public static readonly AccessTools.FieldRef<GameController, Building> GcSelected = AccessTools.FieldRefAccess<GameController, Building>("_selected");
     public static readonly AccessTools.FieldRef<GameController, float> GcSlowTick = AccessTools.FieldRefAccess<GameController, float>("_slowTick");
     public static readonly AccessTools.FieldRef<GameController, int> GcRerollCost = AccessTools.FieldRefAccess<GameController, int>("_rerollCost");
+    public static readonly AccessTools.FieldRef<GameController, int> GcHintsUsed = AccessTools.FieldRefAccess<GameController, int>("_hintsUsed");
+    public static readonly AccessTools.FieldRef<GameController, int> GcHintPaid = AccessTools.FieldRefAccess<GameController, int>("_hintPaid");
     public static readonly AccessTools.FieldRef<GameController, int> GcRackUpgrades = AccessTools.FieldRefAccess<GameController, int>("_rackUpgrades");
     public static readonly AccessTools.FieldRef<GameController, int> GcHarvestUpgrades = AccessTools.FieldRefAccess<GameController, int>("_harvestUpgrades");
     public static readonly AccessTools.FieldRef<GameController, int> GcCrystalUpgrades = AccessTools.FieldRefAccess<GameController, int>("_crystalUpgrades");
@@ -143,6 +145,7 @@ internal static class GameBindings
     public static readonly Func<string, string, UnitDef> GcMakeStarter = MakeMethod<Func<string, string, UnitDef>>(typeof(GameController), "MakeStarter", typeof(string), typeof(string));
 
     public static readonly Action<WaveManager> WmUpdateIndicators = MakeMethod<Action<WaveManager>>(typeof(WaveManager), "UpdateIndicators");
+    public static readonly Action<WaveManager> WmStartWave = MakeMethod<Action<WaveManager>>(typeof(WaveManager), "StartWave");
     public static readonly Action<ResourceNode> RnRefreshLabel = MakeMethod<Action<ResourceNode>>(typeof(ResourceNode), "RefreshLabel");
     public static readonly Action<BuildingActionChrome> ChromeSyncTarget = MakeMethod<Action<BuildingActionChrome>>(typeof(BuildingActionChrome), "SyncTargetButtons");
 

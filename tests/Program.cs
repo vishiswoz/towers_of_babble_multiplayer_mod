@@ -433,13 +433,15 @@ Check(hand.Tiles.Length==2 && string.Concat(game.StagedLetters)=="D" && string.C
 hand.NextRound(game);
 Check(hand.Tiles.Length==8 && game.HostStateOk,"wave refill to upgraded capacity");
 
-// Verify new SK9 shared-once encoding, cooperative vote resolution, reconnect takeover, and TCP burst handling.
+// Verify new SK9 shared-once encoding, per-guest reroll, wave timer, draft/cancel hooks, and TCP burst handling.
 var sharedBytes = board.EncodeShared();
-var g2 = Board.Decode(Board.EncodeForGuest(sharedBytes, new[] { new ItemState { Id = 10, Word = "axe" } }));
-var g3 = Board.Decode(Board.EncodeForGuest(sharedBytes, new[] { new ItemState { Id = 11, Word = "doctor" } }));
-Check(g2.Hand.Single().Word == "axe" && g3.Hand.Single().Word == "doctor" && g2.Wood == 50, "shared-once board encoding");
+var g2 = Board.Decode(Board.EncodeForGuest(sharedBytes, new[] { new ItemState { Id = 10, Word = "axe" } }, 2));
+var g3 = Board.Decode(Board.EncodeForGuest(sharedBytes, new[] { new ItemState { Id = 11, Word = "doctor" } }, 5));
+Check(g2.Hand.Single().Word == "axe" && g2.Reroll == 2 && g3.Hand.Single().Word == "doctor" && g3.Reroll == 5 && g2.Wood == 50, "shared-once board encoding with per-guest reroll cost");
 
-var voteTeam = new TeamPlay(1, "FORT", new[] { 1, 2, 3, 4 });
+var voteTeam = new TeamPlay(1, "FORT", new[] { 1, 2, 3, 4 }) { WaveTimer = 24, WaveTimerBy = 2 };
+var decodedTimer = TeamPlay.Decode(voteTeam.Encode());
+Check(decodedTimer.WaveTimer == 24 && decodedTimer.WaveTimerBy == 2, "wave timer roundtrips");
 voteTeam.Draft("Crystal", new[] { "A", "B", "C" });
 voteTeam.Votes[1] = 1; voteTeam.Votes[2] = 2;
 Check(!voteTeam.ResolveVote(new[] { 1, 2, 3, 4 }, out _, out bool tie1) && !tie1, "no majority yet with 2/4 votes");
@@ -455,6 +457,18 @@ var takeoverRoom = new Room();
 takeoverRoom.Observe("FORT", 1, true, "DOCTOR");
 int seatId = takeoverRoom.Join("steam:999");
 int otherId = takeoverRoom.Join("steam:888");
+int cancelledBy = 0, draftedBy = 0, draftedOpt = 0;
+takeoverRoom.OnCancelWave = who => cancelledBy = who;
+takeoverRoom.OnDraftPick = (who, opt) => { draftedBy = who; draftedOpt = opt; };
+takeoverRoom.Command(otherId, "!cancel_wave");
+takeoverRoom.Command(otherId, "!draft,2");
+Check(cancelledBy == otherId && draftedBy == otherId && draftedOpt == 2, "cancel wave and instant draft pick");
+takeoverRoom.Command(otherId, takeoverRoom.Seats[otherId].Revision + "|!hint");
+Check(takeoverRoom.Seats[otherId].Pending == "!hint", "guest hint queued");
+takeoverRoom.Resolve(otherId, _ => true);
+takeoverRoom.Command(otherId, takeoverRoom.Seats[otherId].Revision + "|!buy_ore");
+Check(takeoverRoom.Seats[otherId].Pending == "!buy_ore", "guest shared purchase queued");
+takeoverRoom.Resolve(otherId, _ => true);
 takeoverRoom.SetRack(seatId, "FORT");
 takeoverRoom.SetRack(otherId, "AXE");
 takeoverRoom.Command(seatId, takeoverRoom.Seats[seatId].Revision + "|FORT");

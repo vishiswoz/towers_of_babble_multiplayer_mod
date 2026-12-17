@@ -36,7 +36,7 @@ internal sealed class TeamPlay
     public readonly Dictionary<int, int> Votes = new Dictionary<int, int>();
     public string[] Choices = Array.Empty<string>();
     public string Title = "", Level = "";
-    public int Ballot, Wave, Score, Wood, Ore, Crystal;
+    public int Ballot, Wave, Score, Wood, Ore, Crystal, WaveTimer, WaveTimerBy;
     public const string Purchase = "Next purchase";
     public bool PurchasePoll => Title == Purchase;
     public bool Finished, Won, Endless;
@@ -149,6 +149,7 @@ internal sealed class TeamPlay
         using var w = new BinaryWriter(stream);
         w.Write(Run); w.Write(Level); w.Write(Finished); w.Write(Won); w.Write(Endless);
         w.Write(Wave); w.Write(Score); w.Write(Wood); w.Write(Ore); w.Write(Crystal);
+        w.Write(WaveTimer); w.Write(WaveTimerBy);
         w.Write(Ballot); w.Write(Title); w.Write(Choices.Length);
         foreach (string option in Choices) w.Write(option);
         w.Write(Stats.Count);
@@ -188,6 +189,8 @@ internal sealed class TeamPlay
             Wood = Count(),
             Ore = Count(),
             Crystal = Count(),
+            WaveTimer = Count(60),
+            WaveTimerBy = Count(Room.MaxPlayers),
             Ballot = Count(),
             Title = Label(64),
             Choices = new string[Count(12)]

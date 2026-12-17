@@ -87,6 +87,8 @@ internal sealed class Room
     public TeamPlay Team;
     public Action<int,int,bool,MapPointer> DescribePreview { get; set; }
     public Action<RunAwards> OnAwards;
+    public Action<int> OnCancelWave;
+    public Action<int, int> OnDraftPick;
     public bool Unanimous => Prep && Seats.Count >= 2 && Seats.Values.All(s => !s.Connected || (s.Ready && s.Pending == ""));
     int serial;
 
@@ -190,6 +192,17 @@ internal sealed class Room
             guest.SavedPoints=Awards.Points;
             return;
         }
+        if (message == "!cancel_wave")
+        {
+            if (Prep) OnCancelWave?.Invoke(id);
+            return;
+        }
+        if (message.StartsWith("!draft,", StringComparison.Ordinal))
+        {
+            if (Prep && int.TryParse(message.Substring(7), out int opt) && opt >= 1 && opt <= 16)
+                OnDraftPick?.Invoke(id, opt);
+            return;
+        }
         var p = message.Split('|');
         if(p[0]=="pick")
         {
@@ -226,13 +239,22 @@ internal sealed class Room
             p[0] != s.Revision.ToString() || s.Pending != "") return;
         if (p[1] == "+") s.Ready = true;
         else if (p[1] == "-") s.Ready = false;
-        else if (id != 1 && (CanSpell(s.Rack, p[1]) || BuildAction.Parse(p[1], out _) || p[1] == "!roll"))
+        else if (id != 1 && (CanSpell(s.Rack, p[1]) || BuildAction.Parse(p[1], out _) || ValidHostCommand(p[1])))
         {
             s.Pending = p[1];
             s.Feedback = "Waiting for game update";
             s.Ready = false;
             s.Revision = ++serial;
         }
+    }
+
+    static bool ValidHostCommand(string cmd)
+    {
+        if (cmd == "!roll" || cmd == "!hint" || cmd == "!hint_refund" ||
+            cmd == "!buy_rack" || cmd == "!buy_harvest" || cmd == "!buy_ore" ||
+            cmd == "!buy_crystal" || cmd == "!buy_relic") return true;
+        return cmd.StartsWith("!quest,", StringComparison.Ordinal) &&
+            int.TryParse(cmd.Substring(7), out int qi) && qi >= 0 && qi < 64;
     }
 
     // A request is consumed even on rejection. A stale packet can never award a second clear.

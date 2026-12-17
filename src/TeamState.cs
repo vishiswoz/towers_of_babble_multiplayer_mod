@@ -98,7 +98,7 @@ public sealed partial class Plugin
     static readonly Fields bonuses = new Fields(typeof(RunBuffs),
         "Damage Range Armor Health HarvestAmount HarvestAmountWood HarvestReduce AtkSpd");
     static readonly Fields purchases = new Fields(typeof(GameController),
-        "_towerUpgrades _hintsUsed _hintPaid _roundVowel _primaryUsedThisTurn");
+        "_towerUpgrades _roundVowel _primaryUsedThisTurn");
     static readonly Fields phase = new Fields(typeof(WaveManager),
         "_combatSpeed _dangerMode _dangerWaves _endless _pointsEarned _scoreSubmitted _elapsed _foughtAWave");
     static readonly Fields ramps = new Fields(typeof(Enemy),
@@ -121,18 +121,6 @@ public sealed partial class Plugin
                 if (d != null && !string.IsNullOrEmpty(d.id)) relicsById[d.id] = d;
         }
         return relicsById.TryGetValue(id, out var def) ? def : null;
-    }
-
-    string[] PurchaseOptions()
-    {
-        return new[] {
-            $"Rack capacity ({GameBindings.GcUpgradeCost(GameBindings.GcRackUpgrades(game))}w)",
-            $"Wood harvest ({GameBindings.GcHarvestUpgCost(game, GameBindings.GcHarvestUpgrades(game))}w)",
-            $"Ore upgrade ({game.NextOreUpgradeCost}o)",
-            $"Crystal upgrade ({game.NextCrystalUpgradeCost}c)",
-            $"Relic ({Relics.NextBuyCost}c)",
-            "Save resources"
-        };
     }
 
     string DraftSummary()
@@ -187,11 +175,9 @@ public sealed partial class Plugin
             lan.Room.Team.Draft("", Array.Empty<string>());
             return "Host paused";
         }
-        if (options.Count == 0 && waves.InPrep)
-            lan.Room.Team.Draft(TeamPlay.Purchase, PurchaseOptions(), resetVote);
-        else lan.Room.Team.Draft(title, title == "" ? Array.Empty<string>() : options.ToArray(), resetVote);
+        lan.Room.Team.Draft(title, title == "" ? Array.Empty<string>() : options.ToArray(), resetVote);
         resetVote = false;
-        return options.Count == 0 ? "" : "Host choosing    " + string.Join("   /   ", options);
+        return options.Count == 0 ? "" : "Draft open    " + string.Join("   /   ", options);
     }
 
     byte[] CaptureTeam()
