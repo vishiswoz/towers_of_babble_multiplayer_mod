@@ -274,7 +274,7 @@ public sealed partial class Plugin
         var pos = grid.CellCenter(at);
         if (item.IsModifier)
         {
-            var target = GameBindings.GcBuildingAt(game, pos);
+            var target = GameBindings.GcBuildingAt(pos);
             if (!target || target == dragging || target.GetInstanceID() != action.Target) return false;
         }
         else

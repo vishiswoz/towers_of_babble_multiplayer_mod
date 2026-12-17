@@ -134,7 +134,7 @@ internal static class GameBindings
     public static readonly Action<GameController> GcCancelMove = MakeMethod<Action<GameController>>(typeof(GameController), "CancelMoveToOrigin");
     public static readonly Func<GameController, Vector2, bool> GcPointerOverHud = MakeMethod<Func<GameController, Vector2, bool>>(typeof(GameController), "IsPointerOverHud", typeof(Vector2));
     public static readonly Func<GameController, Vector2, Vector3> GcScreenToWorld = MakeMethod<Func<GameController, Vector2, Vector3>>(typeof(GameController), "ScreenToWorld", typeof(Vector2));
-    public static readonly Func<GameController, Vector3, Building> GcBuildingAt = MakeMethod<Func<GameController, Vector3, Building>>(typeof(GameController), "BuildingAt", typeof(Vector3));
+    public static readonly Func<Vector3, Building> GcBuildingAt = MakeMethod<Func<Vector3, Building>>(typeof(GameController), "BuildingAt", typeof(Vector3));
     public static readonly Func<GameController, Vector2Int, int, bool> GcFootprintValid = MakeMethod<Func<GameController, Vector2Int, int, bool>>(typeof(GameController), "FootprintValid", typeof(Vector2Int), typeof(int));
     public static readonly Func<int, int> GcUpgradeCost = MakeMethod<Func<int, int>>(typeof(GameController), "UpgradeCost", typeof(int));
     public static readonly Func<GameController, int, int> GcHarvestUpgCost = MakeMethod<Func<GameController, int, int>>(typeof(GameController), "HarvestUpgCost", typeof(int));

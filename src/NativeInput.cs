@@ -228,7 +228,7 @@ public sealed partial class Plugin
     static bool Attach(GameController __instance, Vector3 __0)
     {
         if (!Guest) return true;
-        var target = GameBindings.GcBuildingAt(__instance, __0);
+        var target = GameBindings.GcBuildingAt(__0);
         if (target) instance.RequestItem(__instance, target.Anchor, instance.RemoteId(target));
         else instance.Toast("Drop the modifier on a building.");
         return false;
