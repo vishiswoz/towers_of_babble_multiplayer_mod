@@ -26,8 +26,8 @@ public sealed partial class Plugin
     readonly Dictionary<int, Vector3> cursorMotion = new Dictionary<int, Vector3>();
     int dismissedResults;
     float teamScale = 1;
-    Rect voteBounds, timerBounds, resultsBounds;
-    GUIStyle teamText;
+    Rect voteBounds, timerBounds, stripBounds, resultsBounds;
+    GUIStyle teamText, teamWrapText;
     Texture2D cursorIcon;
 
     Texture2D CursorIcon()
@@ -65,8 +65,25 @@ public sealed partial class Plugin
         GUI.color = saved;
     }
 
-    void TextAt(Rect rect, string value, int size, Color color, TextAnchor align = TextAnchor.MiddleLeft)
+    void TextAt(Rect rect, string value, int size, Color color, TextAnchor align = TextAnchor.MiddleLeft, bool wrap = false)
     {
+        if (wrap)
+        {
+            if (teamWrapText == null)
+                teamWrapText = new GUIStyle(GUI.skin.label)
+                {
+                    fontStyle = FontStyle.Normal,
+                    clipping = TextClipping.Clip,
+                    richText = false,
+                    wordWrap = true,
+                    padding = new RectOffset(0, 0, 0, 0)
+                };
+            teamWrapText.fontSize = size;
+            teamWrapText.alignment = align;
+            teamWrapText.normal.textColor = color;
+            GUI.Label(rect, value, teamWrapText);
+            return;
+        }
         if (teamText == null)
             teamText = new GUIStyle(GUI.skin.label)
             {
@@ -93,6 +110,7 @@ public sealed partial class Plugin
     {
         voteBounds = default;
         timerBounds = default;
+        stripBounds = default;
         resultsBounds = default;
         teamScale = scale;
         if (lan == null || !lan.Connected || lan.Room.Team == null) return;
@@ -106,10 +124,81 @@ public sealed partial class Plugin
         if (!LevelContext.InLevel || lan.Room.Level == "" || LevelBuildIn.Blocking || EscapeMenu.Open) return;
         if (!visible && team.Title == "" && Event.current.type == EventType.Repaint && Camera.main && MapGrid.Active != null)
             DrawMarkers(team, Camera.main, MapGrid.Active, width, height, scale);
+        if (!visible)
+            DrawTeamStrip();
+
+        float topY = 10;
         if (lan.Room.Prep && team.WaveTimer > 0)
+        {
             DrawWaveTimer(team, width);
-        if (team.Choices.Length > 0)
+            topY = 110;
+        }
+        bool slotActive = (lan.Hosting && game && GameBindings.GcQuestClaim(game) != null) ||
+                          (Guest && lastFrame?.Choice == "Bonus modifier slot");
+        if (slotActive)
+        {
+            DrawSlotBanner(width, topY);
+            topY += 46;
+        }
+        DrawToasts(width, topY);
+        if (Guest && team.Choices.Length > 0)
             DrawDraft(team, width, height);
+    }
+
+    void DrawTeamStrip()
+    {
+        var seats = lan.Room.Seats.OrderBy(s => s.Key).ToArray();
+        float chipW = 46;
+        float w = 14 + seats.Length * chipW + 44;
+        float x = 12, y = 10;
+        stripBounds = new Rect(x, y, w, 30);
+        Plate(stripBounds, PlayerColor(lan.Me));
+        float cx = x + 8;
+        for (int i = 0; i < seats.Length; i++)
+        {
+            int id = seats[i].Key;
+            var seat = seats[i].Value;
+            Color col = seat.Connected ? PlayerColor(id) : muted;
+            string mark = !seat.Connected ? "○" : seat.Ready ? "✓" : "";
+            var chip = new Rect(cx, y + 6, chipW - 4, 20);
+            Fill(chip, new Color(col.r, col.g, col.b, id == lan.Me ? .22f : .10f));
+            TextAt(chip, $"P{id}{mark}", 12, col, TextAnchor.MiddleCenter);
+            cx += chipW;
+        }
+        var btn = new Rect(x + w - 42, y + 6, 34, 20);
+        Fill(btn, new Color(1, 1, 1, btn.Contains(Event.current.mousePosition) ? .20f : .10f));
+        TextAt(btn, "F8", 11, paper, TextAnchor.MiddleCenter);
+        if (GUI.Button(btn, "", GUIStyle.none)) visible = true;
+    }
+
+    void DrawSlotBanner(float width, float y)
+    {
+        float w = 470, h = 36;
+        float x = (width - w) / 2f;
+        var rect = new Rect(x, y, w, h);
+        Plate(rect, PlayerColor(1));
+        TextAt(new Rect(x + 12, y + 4, w - 24, h - 6),
+            "Bonus Modifier Slot Ready — Click any eligible tower to grant +1 slot",
+            13, PlayerColor(1), TextAnchor.MiddleCenter);
+    }
+
+    void DrawToasts(float width, float y)
+    {
+        float now = Time.unscaledTime;
+        toasts.RemoveAll(t => now >= t.until);
+        for (int i = toasts.Count - 1; i >= 0; i--)
+        {
+            var (text, until) = toasts[i];
+            float alpha = Mathf.Clamp01((until - now) * 2f);
+            float w = Mathf.Clamp(text.Length * 8.2f + 36f, 240f, 480f);
+            var rect = new Rect((width - w) / 2f, y, w, 30);
+            var saved = GUI.color;
+            GUI.color = new Color(1, 1, 1, alpha);
+            Plate(rect, PlayerColor(lan.Me));
+            TextAt(new Rect(rect.x + 12, rect.y + 3, rect.width - 24, 25), text, 13, paper, TextAnchor.MiddleCenter);
+            GUI.color = saved;
+            y += 35;
+        }
     }
 
     void DrawWaveTimer(TeamPlay team, float width)
@@ -138,14 +227,8 @@ public sealed partial class Plugin
         {
             if (GUI.Button(new Rect(x + 16, y + 56, 172, 26), "Ready now"))
             {
-                if (lan.Hosting)
-                {
-                    lan.Room.Seats[1].Ready = true;
-                }
-                else
-                {
-                    lan.Command("+");
-                }
+                if (lan.Hosting) lan.Room.Seats[1].Ready = true;
+                else lan.Command("+");
             }
             if (GUI.Button(new Rect(x + 202, y + 56, 172, 26), "Cancel timer"))
                 lan.CancelWave();
@@ -231,25 +314,43 @@ public sealed partial class Plugin
 
     void DrawDraft(TeamPlay team, float width, float height)
     {
-        float h = 82 + team.Choices.Length * 36;
-        float x = width - 324;
+        float rowsH = 0;
+        for (int i = 0; i < team.Choices.Length; i++)
+            rowsH += team.Choices[i].IndexOf('\n') >= 0 ? 70 : 36;
+        float h = 82 + rowsH;
+        float panelW = 360;
+        float x = width - panelW - 16;
         float y = Mathf.Max(8, Mathf.Min(112, height - h - 8));
         Color mine = PlayerColor(lan.Me);
-        voteBounds = new Rect(x, y, 306, h);
+        voteBounds = new Rect(x, y, panelW, h);
         Plate(voteBounds, mine);
-        TextAt(new Rect(x + 14, y + 7, 275, 25), team.Title + "   /   Shared draft", 16, paper);
-        TextAt(new Rect(x + 14, y + 32, 286, 18), "Anyone can click an option.", 12, muted);
+        TextAt(new Rect(x + 14, y + 7, panelW - 28, 25), team.Title + "   /   Shared draft", 16, paper);
+        TextAt(new Rect(x + 14, y + 32, panelW - 28, 18), "Anyone can click an option.", 12, muted);
+        float curY = y + 54;
         for (int i = 0; i < team.Choices.Length; i++)
         {
             int option = i + 1;
-            var row = new Rect(x + 10, y + 54 + i * 36, 286, 32);
+            string label = team.Choices[i];
+            int nl = label.IndexOf('\n');
+            float rowH = nl >= 0 ? 64 : 32;
+            var row = new Rect(x + 10, curY, panelW - 20, rowH);
             bool hover = row.Contains(Event.current.mousePosition);
             Fill(row, new Color(1, 1, 1, hover ? .18f : .07f));
-            string label = team.Choices[i];
-            TextAt(new Rect(row.x + 9, row.y, 268, 32), label, label.Length > 25 ? 11 : 13, hover ? mine : paper);
+            if (nl >= 0)
+            {
+                string title = label.Substring(0, nl);
+                string desc = label.Substring(nl + 1);
+                TextAt(new Rect(row.x + 10, row.y + 4, row.width - 20, 20), title, 14, hover ? mine : paper);
+                TextAt(new Rect(row.x + 10, row.y + 24, row.width - 20, 36), desc, 11, muted, TextAnchor.UpperLeft, true);
+            }
+            else
+            {
+                TextAt(new Rect(row.x + 10, row.y, row.width - 20, 32), label, label.Length > 28 ? 12 : 13, hover ? mine : paper);
+            }
             if (GUI.Button(row, "", GUIStyle.none)) lan.PickDraft(option);
+            curY += rowH + 5;
         }
-        TextAt(new Rect(x + 14, y + h - 21, 280, 18), "Shared resources · first click applies", 11, muted);
+        TextAt(new Rect(x + 14, y + h - 21, panelW - 28, 18), "Shared resources · first click applies", 11, muted);
     }
 
     void DrawResults(TeamPlay team, float width, float height)

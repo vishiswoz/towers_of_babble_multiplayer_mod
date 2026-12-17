@@ -101,6 +101,7 @@ public sealed partial class Plugin
     {
         var p = instance;
         if (!p || !p.pricedLevel || !LevelContext.InLevel || p.prices == null) return;
+        p.guestPrimaryUsed.Clear();
         foreach (var hand in p.hands.Values) hand.NextRound(p.pricedLevel);
     }
 

@@ -8,6 +8,7 @@ using SticksAndStones.Meta;
 using SticksAndStones.Net;
 using SticksAndStones.Sim;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 namespace SharedKingdom;
 
@@ -111,6 +112,25 @@ public sealed partial class Plugin
         // Leave the native pointer and typing path intact. The slow tick
         // would otherwise heal buildings and recalculate local buffs.
         GameBindings.GcSlowTick(__instance) = -1f;
+        if (instance.lastFrame.Choice == "Bonus modifier slot")
+        {
+            GameBindings.GcCameraPan(__instance);
+            GameBindings.GcPeekInspect(__instance);
+            if (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame)
+            {
+                Vector2 screen = Mouse.current.position.ReadValue();
+                if (!GameBindings.GcPointerOverHud(__instance, screen) && !instance.IsOverCoopUi(screen))
+                {
+                    var b = GameBindings.GcBuildingAt(GameBindings.GcScreenToWorld(__instance, screen));
+                    if (b && !b.IsCivilian && !b.HasSlotUpgrade)
+                    {
+                        int id = instance.RemoteId(b);
+                        if (id != 0) instance.lan.ClaimSlot(id);
+                    }
+                }
+            }
+            return false;
+        }
         if (!WaveState.Combat && instance.lastFrame.Choice.Length == 0) return true;
         GameBindings.GcCameraPan(__instance);
         GameBindings.GcPeekInspect(__instance);

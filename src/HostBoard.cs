@@ -24,10 +24,10 @@ public sealed partial class Plugin
     readonly Dictionary<Building, int> replicaIds = new Dictionary<Building, int>();
     readonly Dictionary<int, Enemy> actors = new Dictionary<int, Enemy>();
     readonly Dictionary<int, UnitDef> stock = new Dictionary<int, UnitDef>();
-    readonly Dictionary<int, int> stockCount = new Dictionary<int, int>();
     readonly Dictionary<int, int> guestRerollCost = new Dictionary<int, int>();
     readonly Dictionary<int, int> guestHintsUsed = new Dictionary<int, int>();
     readonly Dictionary<int, int> guestHintPaid = new Dictionary<int, int>();
+    readonly Dictionary<int, bool> guestPrimaryUsed = new Dictionary<int, bool>();
     readonly Dictionary<int, string> signatures = new Dictionary<int, string>();
 
     static T Read<T>(object obj, string name) => GameBindings.Read<T>(obj, name);
@@ -40,7 +40,7 @@ public sealed partial class Plugin
         replicas.Clear(); replicaIds.Clear(); actors.Clear(); enemyMotion.Clear();
         shots.Clear(); inspected.Clear();
         stock.Clear(); signatures.Clear();
-        guestRerollCost.Clear(); guestHintsUsed.Clear(); guestHintPaid.Clear();
+        guestRerollCost.Clear(); guestHintsUsed.Clear(); guestHintPaid.Clear(); guestPrimaryUsed.Clear();
         itemSerial = 0;
         waveTimerEnd = default;
         waveTimerBy = 0;
@@ -194,6 +194,7 @@ public sealed partial class Plugin
         var saved = new object[fields.Length];
         for (int k = 0; k < fields.Length; k++) saved[k] = Read<object>(game, fields[k]);
         int hostReroll = GameBindings.GcRerollCost(game);
+        bool hostPrimary = GameBindings.GcPrimaryUsed(game);
         remoteAction = true;
         actingPlayer = id;
         inventory.Clear();
@@ -204,7 +205,9 @@ public sealed partial class Plugin
             bool ok = false;
             if (command[0] != '@' && command[0] != '!')
             {
+                GameBindings.GcPrimaryUsed(game) = guestPrimaryUsed.TryGetValue(id, out bool pu) && pu;
                 ok = hand.Submit(game, command, true);
+                guestPrimaryUsed[id] = GameBindings.GcPrimaryUsed(game);
                 if (ok) guestHintPaid[id] = 0;
                 return ok;
             }
@@ -285,6 +288,7 @@ public sealed partial class Plugin
         finally
         {
             GameBindings.GcRerollCost(game) = hostReroll;
+            GameBindings.GcPrimaryUsed(game) = hostPrimary;
             remoteAction = false;
             actingPlayer = 1;
             bag.Clear();

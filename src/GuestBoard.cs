@@ -16,18 +16,27 @@ public sealed partial class Plugin
 {
     bool guestScene, applying;
     Board lastFrame;
-    string lastRack, notice;
+    string lastRack;
     string autoPick;
     int waiting = -1, sceneRun;
-    float waitingSince, noticeUntil;
+    float waitingSince;
+    readonly List<(string text, float until)> toasts = new List<(string, float)>();
     readonly Dictionary<int, (Vector3 prev, Vector3 target, float time)> enemyMotion =
         new Dictionary<int, (Vector3, Vector3, float)>();
     static bool Guest => instance && instance.guestScene;
 
     void Toast(string text)
     {
-        notice = text;
-        noticeUntil = Time.unscaledTime + 3;
+        if (string.IsNullOrEmpty(text)) return;
+        float now = Time.unscaledTime;
+        toasts.RemoveAll(t => now >= t.until);
+        if (toasts.Count > 0 && toasts[toasts.Count - 1].text == text)
+        {
+            toasts[toasts.Count - 1] = (text, now + 3.5f);
+            return;
+        }
+        toasts.Add((text, now + 3.5f));
+        if (toasts.Count > 3) toasts.RemoveAt(0);
     }
 
     void ExitGuest()

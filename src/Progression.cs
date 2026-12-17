@@ -53,6 +53,7 @@ public sealed partial class Plugin
         {
             if (lan.Room.Team != null) ExecuteTeamChoice(lan.Room.Team, opt, id);
         };
+        lan.Room.OnSlotClaim = ClaimBonusSlot;
         dismissedResults = 0;
         cursorMotion.Clear();
         lan.Room.Awards=new RunAwards { Run=run,Level=LevelContext.SeedWord,

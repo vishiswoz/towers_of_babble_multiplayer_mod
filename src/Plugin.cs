@@ -407,6 +407,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         forceStartWave = false;
         waveTimerEnd = default;
         waveTimerBy = 0;
+        toasts.Clear();
         actingPlayer = 1;
         invitedIdentity = null;
         dismissedResults = 0;
@@ -468,12 +469,7 @@ public sealed partial class Plugin : BaseUnityPlugin
                 return;
             }
             if (LevelContext.InLevel)
-            {
-                if (Guest && !string.IsNullOrEmpty(lastFrame?.Choice) && lan.Room.Team?.Choices.Length == 0)
-                    GUI.Box(new Rect((width - 600) / 2, 82, 600, 32), lastFrame.Choice);
-                if (Time.unscaledTime < noticeUntil) GUI.Box(new Rect((width - 410) / 2, 42, 410, 32), notice);
                 return;
-            }
             if (lan?.Connected == true && lan.Room.Preview != "") DrawPickerStatus(width);
             var label = lan == null ? "Multiplayer" : $"Room   {lan.Room.Seats.Count}/{Room.MaxPlayers}";
             if (!LevelContext.InLevel && card && !card.gameObject.activeInHierarchy) return;
@@ -497,18 +493,16 @@ public sealed partial class Plugin : BaseUnityPlugin
 
     void Draw(int window)
     {
-        var oldColor = GUI.color;
-        GUI.color = new Color32(21, 36, 56, 255);
-        GUI.DrawTexture(new Rect(0, 0, panel.width, panel.height), Texture2D.whiteTexture);
-        GUI.color = oldColor;
-        GUI.Label(new Rect(12, 2, 240, 22), "Shared Kingdom");
-        if (GUI.Button(new Rect(273, 2, 62, 20), lan == null ? "Close" : "Hide"))
+        Fill(new Rect(0, 0, panel.width, panel.height), ink);
+        Fill(new Rect(0, 0, panel.width, 3), PlayerColor(lan?.Me > 0 ? lan.Me : 1));
+        TextAt(new Rect(12, 5, 240, 22), "Shared Kingdom", 14, paper);
+        if (GUI.Button(new Rect(273, 5, 68, 20), lan == null ? "Close" : "Hide"))
         {
             visible = false;
             return;
         }
-        GUI.DragWindow(new Rect(0, 0, 270, 20));
-        GUILayout.Space(8);
+        GUI.DragWindow(new Rect(0, 0, 270, 24));
+        GUILayout.Space(10);
         if (status.Length > 0) GUILayout.Label(status, GUILayout.Width(320));
         try
         {

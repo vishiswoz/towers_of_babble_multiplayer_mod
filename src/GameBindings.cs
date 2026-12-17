@@ -93,6 +93,7 @@ internal static class GameBindings
     public static readonly AccessTools.FieldRef<GameController, int> GcRerollCost = AccessTools.FieldRefAccess<GameController, int>("_rerollCost");
     public static readonly AccessTools.FieldRef<GameController, int> GcHintsUsed = AccessTools.FieldRefAccess<GameController, int>("_hintsUsed");
     public static readonly AccessTools.FieldRef<GameController, int> GcHintPaid = AccessTools.FieldRefAccess<GameController, int>("_hintPaid");
+    public static readonly AccessTools.FieldRef<GameController, bool> GcPrimaryUsed = AccessTools.FieldRefAccess<GameController, bool>("_primaryUsedThisTurn");
     public static readonly AccessTools.FieldRef<GameController, int> GcRackUpgrades = AccessTools.FieldRefAccess<GameController, int>("_rackUpgrades");
     public static readonly AccessTools.FieldRef<GameController, int> GcHarvestUpgrades = AccessTools.FieldRefAccess<GameController, int>("_harvestUpgrades");
     public static readonly AccessTools.FieldRef<GameController, int> GcCrystalUpgrades = AccessTools.FieldRefAccess<GameController, int>("_crystalUpgrades");

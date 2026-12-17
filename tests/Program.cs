@@ -440,8 +440,10 @@ var g3 = Board.Decode(Board.EncodeForGuest(sharedBytes, new[] { new ItemState { 
 Check(g2.Hand.Single().Word == "axe" && g2.Reroll == 2 && g3.Hand.Single().Word == "doctor" && g3.Reroll == 5 && g2.Wood == 50, "shared-once board encoding with per-guest reroll cost");
 
 var voteTeam = new TeamPlay(1, "FORT", new[] { 1, 2, 3, 4 }) { WaveTimer = 24, WaveTimerBy = 2 };
+voteTeam.Draft("Relic", new[] { "Poetic\n+25% damage per unique vowel", "Reroll" });
 var decodedTimer = TeamPlay.Decode(voteTeam.Encode());
-Check(decodedTimer.WaveTimer == 24 && decodedTimer.WaveTimerBy == 2, "wave timer roundtrips");
+Check(decodedTimer.WaveTimer == 24 && decodedTimer.WaveTimerBy == 2 &&
+    decodedTimer.Choices[0].Contains("\n+25%"), "wave timer and multiline relic descriptions roundtrip");
 voteTeam.Draft("Crystal", new[] { "A", "B", "C" });
 voteTeam.Votes[1] = 1; voteTeam.Votes[2] = 2;
 Check(!voteTeam.ResolveVote(new[] { 1, 2, 3, 4 }, out _, out bool tie1) && !tie1, "no majority yet with 2/4 votes");
@@ -457,12 +459,14 @@ var takeoverRoom = new Room();
 takeoverRoom.Observe("FORT", 1, true, "DOCTOR");
 int seatId = takeoverRoom.Join("steam:999");
 int otherId = takeoverRoom.Join("steam:888");
-int cancelledBy = 0, draftedBy = 0, draftedOpt = 0;
+int cancelledBy = 0, draftedBy = 0, draftedOpt = 0, slotBy = 0, slotId = 0;
 takeoverRoom.OnCancelWave = who => cancelledBy = who;
 takeoverRoom.OnDraftPick = (who, opt) => { draftedBy = who; draftedOpt = opt; };
+takeoverRoom.OnSlotClaim = (who, bId) => { slotBy = who; slotId = bId; };
 takeoverRoom.Command(otherId, "!cancel_wave");
 takeoverRoom.Command(otherId, "!draft,2");
-Check(cancelledBy == otherId && draftedBy == otherId && draftedOpt == 2, "cancel wave and instant draft pick");
+takeoverRoom.Command(otherId, "!slot,-42");
+Check(cancelledBy == otherId && draftedBy == otherId && draftedOpt == 2 && slotBy == otherId && slotId == -42, "cancel wave, instant draft pick, and slot claim");
 takeoverRoom.Command(otherId, takeoverRoom.Seats[otherId].Revision + "|!hint");
 Check(takeoverRoom.Seats[otherId].Pending == "!hint", "guest hint queued");
 takeoverRoom.Resolve(otherId, _ => true);

@@ -45,14 +45,18 @@ public sealed partial class Plugin
             After(typeof(GameController), name, nameof(RefreshVote));
     }
 
+    bool IsOverCoopUi(Vector2 screen)
+    {
+        var gui = new Vector2(screen.x, Screen.height - screen.y) / teamScale;
+        return voteBounds.Contains(gui) || timerBounds.Contains(gui) || stripBounds.Contains(gui) ||
+            resultsBounds.Contains(gui) || (visible && panel.Contains(gui));
+    }
+
     static bool AllowMapPointer()
     {
         var p = instance;
         if (!p || p.lan == null || Mouse.current == null) return true;
-        Vector2 mouse = Mouse.current.position.ReadValue();
-        var gui = new Vector2(mouse.x, Screen.height - mouse.y) / p.teamScale;
-        return !p.voteBounds.Contains(gui) && !p.timerBounds.Contains(gui) &&
-            !p.resultsBounds.Contains(gui) && (!p.visible || !p.panel.Contains(gui));
+        return !p.IsOverCoopUi(Mouse.current.position.ReadValue());
     }
 
     static void RecordWord(string __0) => Actor?.Spell(__0);
@@ -126,8 +130,21 @@ public sealed partial class Plugin
         if (executed)
         {
             resetVote = true;
-            Toast($"P{byPlayer} picked: {chosenLabel}");
+            Toast($"P{byPlayer} picked: {chosenLabel.Split('\n')[0]}");
         }
+    }
+
+    void ClaimBonusSlot(int byPlayer, int buildingId)
+    {
+        var q = game ? GameBindings.GcQuestClaim(game) : null;
+        if (q == null || !waves || !waves.InPrep || EscapeMenu.Open) return;
+        var b = Building.All.Find(t => t && t.GetInstanceID() == buildingId);
+        if (!b || !(bool)Call(game, "CanTakeBonusSlot", b)) return;
+        if (!b.GrantExtraSlot()) return;
+        if (q.major) Quests.ClaimMajor(q);
+        else Quests.ClaimMinor(q);
+        Call(game, "CancelQuestClaim");
+        Toast($"P{byPlayer} granted +1 mod slot to {b.Base.word.ToUpperInvariant()}!");
     }
 
     void UpdateResults(TeamPlay team)

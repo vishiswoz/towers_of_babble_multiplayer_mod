@@ -287,6 +287,14 @@ internal sealed class Lan : IDisposable
         else Send(message);
     }
 
+    public void ClaimSlot(int buildingId)
+    {
+        if (!Connected) return;
+        string message = "!slot," + buildingId;
+        if (Hosting) Room.Command(1, message);
+        else Send(message);
+    }
+
     public void Command(string action)
     {
         if (!Connected) return;
