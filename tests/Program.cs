@@ -435,11 +435,11 @@ Check(hand.Tiles.Length==8 && game.HostStateOk,"wave refill to upgraded capacity
 
 // Verify new SK9 shared-once encoding, per-guest reroll, wave timer, draft/cancel hooks, and TCP burst handling.
 var sharedBytes = board.EncodeShared();
-var g2 = Board.Decode(Board.EncodeForGuest(sharedBytes, new[] { new ItemState { Id = 10, Word = "axe" } }, 2, new byte[] { 1, 2, 3 }));
+var g2 = Board.Decode(Board.EncodeForGuest(sharedBytes, new[] { new ItemState { Id = 10, Word = "axe" } }, 2, new byte[] { 1, 2, 3 }, new byte[] { 4, 5 }));
 var g3 = Board.Decode(Board.EncodeForGuest(sharedBytes, new[] { new ItemState { Id = 11, Word = "doctor" } }, 5));
-Check(g2.Hand.Single().Word == "axe" && g2.Reroll == 2 && g2.Draft.SequenceEqual(new byte[] { 1, 2, 3 }) &&
-    g3.Hand.Single().Word == "doctor" && g3.Reroll == 5 && g3.Draft.Length == 0 && g2.Wood == 50,
-    "shared-once board encoding with per-guest reroll and draft");
+Check(g2.Hand.Single().Word == "axe" && g2.Reroll == 2 && g2.Draft.SequenceEqual(new byte[] { 1, 2, 3 }) && g2.Quests.SequenceEqual(new byte[] { 4, 5 }) &&
+    g3.Hand.Single().Word == "doctor" && g3.Reroll == 5 && g3.Draft.Length == 0 && g3.Quests.Length == 0 && g2.Wood == 50,
+    "shared-once board encoding with per-guest reroll, draft, and quests");
 
 var voteTeam = new TeamPlay(1, "FORT", new[] { 1, 2, 3, 4 }) { WaveTimer = 24, WaveTimerBy = 2 };
 voteTeam.Draft("Relic", new[] { "Poetic\n+25% damage per unique vowel", "Reroll" });

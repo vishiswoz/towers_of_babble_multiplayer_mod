@@ -410,6 +410,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         waveTimerEnd = default;
         waveTimerBy = 0;
         toasts.Clear();
+        questClaimOwner = 1;
         actingPlayer = 1;
         invitedIdentity = null;
         dismissedResults = 0;

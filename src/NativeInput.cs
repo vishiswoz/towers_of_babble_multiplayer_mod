@@ -30,8 +30,19 @@ public sealed partial class Plugin
         Before(typeof(Relics), "Pick", nameof(GuestRelicPick));
         Before(typeof(Relics), "RerollOffer", nameof(GuestRelicReroll));
         Before(typeof(Relics), "OpenBuyDraft", nameof(BuyRelic));
-        foreach (var name in new[] { "TickLive", "ClaimMinor", "ClaimMajor" })
-            Before(typeof(Quests), name, nameof(Simulation));
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(Quests), "TickLive"),
+            prefix: new HarmonyMethod(typeof(Plugin), nameof(Simulation)),
+            postfix: new HarmonyMethod(typeof(Plugin), nameof(SyncGuestQuestTick)));
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(Quests), "OnBuildingDestroyed"),
+            prefix: new HarmonyMethod(typeof(Plugin), nameof(Simulation)),
+            postfix: new HarmonyMethod(typeof(Plugin), nameof(SyncGuestQuestDestroy)));
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(Quests), "OnNodeDepleted"),
+            prefix: new HarmonyMethod(typeof(Plugin), nameof(Simulation)),
+            postfix: new HarmonyMethod(typeof(Plugin), nameof(SyncGuestQuestDeplete)));
+        Before(typeof(Quests), "ClaimMinor", nameof(RouteQuestClaimMinor));
+        Before(typeof(Quests), "ClaimMajor", nameof(RouteQuestClaimMajor));
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(gc, "CancelQuestClaim"),
+            postfix: new HarmonyMethod(typeof(Plugin), nameof(ClearQuestClaimOwner)));
         Before(gc, "Submit", nameof(Spell));
         Before(gc, "RerollRack", nameof(Roll));
         Before(gc, "TryPlaceStructure", nameof(Place));
@@ -101,6 +112,61 @@ public sealed partial class Plugin
     }
 
     static bool Simulation() => !Guest;
+
+    static void SyncGuestQuestTick(int __0, int __1, int __2)
+    {
+        var p = instance;
+        if (!p || Guest || GuestQuests.Swapping || p.lan?.Hosting != true || p.guestQuests.Count == 0) return;
+        foreach (var gq in p.guestQuests.Values)
+            gq.WithQuests(() => Quests.TickLive(__0, __1, __2));
+    }
+
+    static void SyncGuestQuestDestroy(Building __0)
+    {
+        var p = instance;
+        if (!p || Guest || GuestQuests.Swapping || p.lan?.Hosting != true || p.guestQuests.Count == 0) return;
+        foreach (var gq in p.guestQuests.Values)
+            gq.WithQuests(() => Quests.OnBuildingDestroyed(__0));
+    }
+
+    static void SyncGuestQuestDeplete()
+    {
+        var p = instance;
+        if (!p || Guest || GuestQuests.Swapping || p.lan?.Hosting != true || p.guestQuests.Count == 0) return;
+        foreach (var gq in p.guestQuests.Values)
+            gq.WithQuests(() => Quests.OnNodeDepleted());
+    }
+
+    static bool RouteQuestClaimMinor(Quests.Quest __0)
+    {
+        if (Guest) return false;
+        var p = instance;
+        if (!p || GuestQuests.Swapping || p.lan?.Hosting != true || Quests.All.Contains(__0)) return true;
+        if (p.questClaimOwner > 1 && p.guestQuests.TryGetValue(p.questClaimOwner, out var gq))
+        {
+            gq.WithQuests(() => Quests.ClaimMinor(__0));
+            return false;
+        }
+        return true;
+    }
+
+    static bool RouteQuestClaimMajor(Quests.Quest __0)
+    {
+        if (Guest) return false;
+        var p = instance;
+        if (!p || GuestQuests.Swapping || p.lan?.Hosting != true || Quests.All.Contains(__0)) return true;
+        if (p.questClaimOwner > 1 && p.guestQuests.TryGetValue(p.questClaimOwner, out var gq))
+        {
+            gq.WithQuests(() => Quests.ClaimMajor(__0));
+            return false;
+        }
+        return true;
+    }
+
+    static void ClearQuestClaimOwner()
+    {
+        if (instance) instance.questClaimOwner = 1;
+    }
 
     static bool SuppressLeaderboard() =>
         !(Guest || ActivePlayers > 1 || (instance && instance.lan != null && LevelContext.InLevel));

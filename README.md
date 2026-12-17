@@ -34,7 +34,7 @@ Press **F8** at any time to open or hide the room panel.
 
 ### 4. Shared resources, upgrades, and personal rolls
 - **Shared resources & board upgrades:** Wood, ore, and crystal balances and upgrades apply across the whole team. Any player can click any upgrade button (rack, harvest, ore, crystal, relic, quests) at any time.
-- **Independent draft UI, hints, & rerolls:** When you buy a Relic, Ore/Crystal upgrade, or Quest reward, you get your own independent roll in the game's native draft screen while the chosen upgrade still benefits everyone. Rack rerolls and letter hints also track their cost escalation individually per player.
+- **Independent draft UI, quests, hints, & rerolls:** Each player gets their own Major and Minor quests as well as independent rolls in the game's native draft screen for Relics, Ore/Crystal upgrades, and Quest rewards—while every claimed reward still benefits the whole team. Rack rerolls and letter hints also track their cost escalation individually per player.
 
 ### 5. Reconnects, victory, and solo progress
 - **Reconnects:** Dropped guests can reconnect automatically or via **F8 → Reconnect now** (or a fresh Steam invite). Their seat, rack, inventory, and buildings stay reserved while the team continues playing. If someone leaves permanently, the host can click **Take over P#'s buildings** in **F8**.

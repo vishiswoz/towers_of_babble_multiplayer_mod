@@ -141,8 +141,20 @@ public sealed partial class Plugin
         var b = Building.All.Find(t => t && t.GetInstanceID() == buildingId);
         if (!b || !(bool)Call(game, "CanTakeBonusSlot", b)) return;
         if (!b.GrantExtraSlot()) return;
-        if (q.major) Quests.ClaimMajor(q);
-        else Quests.ClaimMinor(q);
+        if (questClaimOwner > 1 && guestQuests.TryGetValue(questClaimOwner, out var gq))
+        {
+            gq.WithQuests(() =>
+            {
+                if (q.major) Quests.ClaimMajor(q);
+                else Quests.ClaimMinor(q);
+            });
+        }
+        else
+        {
+            if (q.major) Quests.ClaimMajor(q);
+            else Quests.ClaimMinor(q);
+        }
+        questClaimOwner = 1;
         Call(game, "CancelQuestClaim");
         Toast($"P{byPlayer} granted +1 mod slot to {b.Base.word.ToUpperInvariant()}!");
     }

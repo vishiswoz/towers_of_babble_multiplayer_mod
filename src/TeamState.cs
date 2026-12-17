@@ -105,7 +105,6 @@ public sealed partial class Plugin
         "EndlessDamageMult EndlessCcResist OvertimeDamageMult OvertimeCcResist OvertimePctHpDamage OvertimeBossPctHpDamage OvertimeBossPctHpMaxBlend OvertimeBossCcImmune OvertimeBossAtkSpdMult OvertimeBossMoveMult");
     static readonly Fields relicState = new Fields(typeof(Relics),
         "<Version>k__BackingField <PoisonDeaths>k__BackingField <BurnDeaths>k__BackingField Unspent MapDiag <DepletedNodes>k__BackingField CollectorLocked ScorchedStacks _priceFreeRelics _clutchUsedThisRound _resQueuedThisRound <SlayerStacks>k__BackingField _resourcefulThisWave");
-    static readonly Fields questState = new Fields(typeof(Quests), "_claimed <MajorCompleted>k__BackingField");
     static readonly string[] accounts = { "_earned", "_spent" };
     static readonly string[] currencies = { "wood", "ore", "crystal" };
     static readonly int maxQuestKind = Enum.GetValues(typeof(Quests.Kind)).Length - 1;
@@ -152,14 +151,6 @@ public sealed partial class Plugin
         w.Write(Relics.ActiveList.Count);
         foreach (var d in Relics.ActiveList) w.Write(d.id);
         w.Write(Relics.LastRoundTop ? Relics.LastRoundTop.GetInstanceID() : 0);
-        questState.Save(w);
-        w.Write(Quests.All.Count);
-        foreach (var q in Quests.All)
-        {
-            w.Write((int)q.kind); w.Write(q.major); w.Write(q.progress); w.Write(q.target);
-            w.Write(q.letter); w.Write(q.word ?? ""); w.Write(q.variant);
-            w.Write((int)q.rewardStat); w.Write((int)q.state);
-        }
         w.Write(MatchStats.Rows.Count);
         foreach (var row in MatchStats.Rows)
         {
@@ -208,21 +199,6 @@ public sealed partial class Plugin
         }
         if (count < Relics.ActiveList.Count) Relics.ActiveList.RemoveRange(count, Relics.ActiveList.Count - count);
         topId = r.ReadInt32();
-        questState.Load(r);
-        var quests = StaticField<List<Quests.Quest>>(typeof(Quests), "_active");
-        count = Board.Count(r, 64);
-        while (quests.Count > count) quests.RemoveAt(quests.Count - 1);
-        for (int i = 0; i < count; i++)
-        {
-            if (i == quests.Count) quests.Add(new Quests.Quest());
-            var q = quests[i];
-            q.kind = (Quests.Kind)Board.Count(r, maxQuestKind);
-            q.major = r.ReadBoolean(); q.progress = r.ReadInt32(); q.target = r.ReadInt32();
-            q.letter = r.ReadChar(); q.word = r.ReadString(); q.variant = r.ReadInt32();
-            if (q.word.Length == 0) q.word = null;
-            q.rewardStat = (Quests.MinorStat)Board.Count(r, 3);
-            q.state = (Quests.State)Board.Count(r, 1);
-        }
         // Preserve row objects while the native stats panel is inspecting them.
         var rows = StaticField<List<MatchStats.Row>>(typeof(MatchStats), "_rows");
         var byId = StaticField<Dictionary<int, MatchStats.Row>>(typeof(MatchStats), "_byId");

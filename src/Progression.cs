@@ -88,7 +88,7 @@ public sealed partial class Plugin
         var a=HostingRun;
         if(a==null || a.Cleared || __0!=a.Level || !instance.waves || !instance.waves.Won) return;
         a.Cleared=true;
-        a.Major=Quests.MajorCompleted;
+        a.Major=Quests.MajorCompleted || instance.guestQuests.Values.Any(q => q.MajorCompleted);
     }
 
     static void TrackScore(WaveManager __instance)

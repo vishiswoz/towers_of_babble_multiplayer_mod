@@ -77,6 +77,8 @@ public sealed partial class Plugin
                 int id = pair.Key;
                 if (id == 1) continue;
                 p.hands[id] = new GuestRack(__instance, LevelContext.Seed, id);
+                p.QuestsFor(id);
+                p.DraftFor(id);
                 // Reuse native starter restrictions, mastery and fallback unit
                 // creation. Never grant another player's selected loadout.
                 inventory.Clear();

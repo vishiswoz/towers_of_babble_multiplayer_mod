@@ -29,7 +29,9 @@ public sealed partial class Plugin
     readonly Dictionary<int, int> guestHintPaid = new Dictionary<int, int>();
     readonly Dictionary<int, bool> guestPrimaryUsed = new Dictionary<int, bool>();
     readonly Dictionary<int, GuestDraft> guestDrafts = new Dictionary<int, GuestDraft>();
+    readonly Dictionary<int, GuestQuests> guestQuests = new Dictionary<int, GuestQuests>();
     readonly Dictionary<int, string> signatures = new Dictionary<int, string>();
+    int questClaimOwner = 1;
 
     static T Read<T>(object obj, string name) => GameBindings.Read<T>(obj, name);
     static void Write(object obj, string name, object value) => GameBindings.Write(obj, name, value);
@@ -42,7 +44,8 @@ public sealed partial class Plugin
         shots.Clear(); inspected.Clear();
         stock.Clear(); signatures.Clear();
         guestRerollCost.Clear(); guestHintsUsed.Clear(); guestHintPaid.Clear(); guestPrimaryUsed.Clear();
-        guestDrafts.Clear();
+        guestDrafts.Clear(); guestQuests.Clear();
+        questClaimOwner = 1;
         itemSerial = 0;
         waveTimerEnd = default;
         waveTimerBy = 0;
@@ -91,6 +94,16 @@ public sealed partial class Plugin
             guestDrafts[id] = d;
         }
         return d;
+    }
+
+    GuestQuests QuestsFor(int id)
+    {
+        if (!guestQuests.TryGetValue(id, out var q))
+        {
+            q = new GuestQuests(LevelContext.Seed, id);
+            guestQuests[id] = q;
+        }
+        return q;
     }
 
     static int CellKey(Vector2Int cell) => (cell.y << 16) | (ushort)cell.x;
@@ -190,7 +203,8 @@ public sealed partial class Plugin
             {
                 int reroll = guestRerollCost.TryGetValue(pair.Key, out int rc) ? rc : 0;
                 byte[] draft = guestDrafts.TryGetValue(pair.Key, out var gd) ? gd.Encode() : null;
-                seat.Frame = Board.EncodeForGuest(shared, pair.Value.Select(Describe), reroll, draft);
+                byte[] quests = QuestsFor(pair.Key).Encode();
+                seat.Frame = Board.EncodeForGuest(shared, pair.Value.Select(Describe), reroll, draft, quests);
             }
     }
 
@@ -219,7 +233,7 @@ public sealed partial class Plugin
             if (command[0] != '@' && command[0] != '!')
             {
                 GameBindings.GcPrimaryUsed(game) = guestPrimaryUsed.TryGetValue(id, out bool pu) && pu;
-                ok = hand.Submit(game, command, true);
+                QuestsFor(id).WithQuests(() => { ok = hand.Submit(game, command, true); });
                 guestPrimaryUsed[id] = GameBindings.GcPrimaryUsed(game);
                 if (ok) guestHintPaid[id] = 0;
                 return ok;
@@ -260,7 +274,8 @@ public sealed partial class Plugin
             }
             if (IsDraftCommand(command))
             {
-                DraftFor(id).WithDraft(game, () => { ok = ApplyDraftCommand(command); });
+                QuestsFor(id).WithQuests(() =>
+                    DraftFor(id).WithDraft(game, () => { ok = ApplyDraftCommand(id, command); }));
                 return ok;
             }
             hand.WithHand(game, () =>
@@ -311,7 +326,7 @@ public sealed partial class Plugin
             int.TryParse(cmd.Substring(prefix.Length), out idx) && idx >= 0 && idx < 16;
     }
 
-    bool ApplyDraftCommand(string cmd)
+    bool ApplyDraftCommand(int playerId, string cmd)
     {
         if (cmd == "!buy_ore")
         {
@@ -383,6 +398,7 @@ public sealed partial class Plugin
         {
             if (!game.QuestChoiceOpen || !game.QuestSlotUpgradeAvailable) return false;
             game.QuestChoicePickSlot();
+            if (GameBindings.GcQuestClaim(game) != null) questClaimOwner = playerId;
             return true;
         }
         if (ParseIndex(cmd, "!qcard_pick,", out int qp))

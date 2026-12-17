@@ -127,6 +127,7 @@ public sealed partial class Plugin
             GameBindings.WmCombatTimer(waves) = b.CombatTime;
             GameBindings.WmCombatSecs(waves) = b.Duration;
             ApplyTeam(b.Team);
+            GuestQuests.Apply(b.Quests, maxQuestKind);
             GuestDraft.Apply(game, b.Draft, FindRelic);
             GameBindings.WmUpdateIndicators(waves);
             var amounts = Read<Dictionary<string, int>>(game.Store, "_amounts");

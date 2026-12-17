@@ -315,7 +315,7 @@ public sealed partial class Plugin
         game.UIClaimQuest(minor);
         if(RunBuffs.Damage<=beforeClaim || Quests.All.Contains(minor)) throw new Exception("minor quest claim");
         float payout=RunBuffs.Damage;
-        var quest=Quests.All[0];
+        var quest=guestQuests[2].Active[0];
         quest.progress=quest.target; quest.state=Quests.State.Complete;
         var expectedKind=quest.kind;
         var expectedBuff=RunBuffs.HarvestAmountWood;
