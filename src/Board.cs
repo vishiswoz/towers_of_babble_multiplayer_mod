@@ -99,6 +99,7 @@ internal struct Shot
 internal sealed class Board
 {
     public byte[] Team = Array.Empty<byte>();
+    public byte[] Draft = Array.Empty<byte>();
     public string Choice = "";
     public int Run, Players, Wave, RackCapacity, Wood, Ore, Crystal, RackUpgrades, HarvestUpgrades, CrystalUpgrades, Reroll;
     public readonly List<Shot> Shots = new List<Shot>();
@@ -153,19 +154,20 @@ internal sealed class Board
         return stream.ToArray();
     }
 
-    public static string EncodeForGuest(byte[] shared, IEnumerable<ItemState> personal, int reroll = 0)
+    public static string EncodeForGuest(byte[] shared, IEnumerable<ItemState> personal, int reroll = 0, byte[] draft = null)
     {
-        using var stream = new MemoryStream(shared.Length + 256);
+        using var stream = new MemoryStream(shared.Length + (draft?.Length ?? 0) + 256);
         using var w = new BinaryWriter(stream, Encoding.UTF8, true);
         w.Write(shared, 0, shared.Length);
         w.Write(reroll);
+        Block(w, draft);
         foreach (var item in personal) { w.Write(true); item.Write(w); }
         w.Write(false);
         w.Flush();
         return Convert.ToBase64String(stream.GetBuffer(), 0, (int)stream.Length);
     }
 
-    public string Encode(IEnumerable<ItemState> personal) => EncodeForGuest(EncodeShared(), personal, Reroll);
+    public string Encode(IEnumerable<ItemState> personal) => EncodeForGuest(EncodeShared(), personal, Reroll, Draft);
 
     internal static void WriteStats(BinaryWriter w, Dictionary<string,float> stats)
     {
@@ -224,6 +226,7 @@ internal sealed class Board
             b.Enemies.Add(new Mob { Id = r.ReadInt32(), Kind = r.ReadInt32(), X = Number(r), Y = Number(r),
                 Health = Number(r), Max = Number(r), Effects=Block(r) });
         b.Reroll = r.ReadInt32();
+        b.Draft = Block(r, 65536);
         while (r.ReadBoolean())
         {
             if (b.Hand.Count >= 1024) throw new InvalidDataException();

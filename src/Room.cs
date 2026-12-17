@@ -259,9 +259,15 @@ internal sealed class Room
     {
         if (cmd == "!roll" || cmd == "!hint" || cmd == "!hint_refund" ||
             cmd == "!buy_rack" || cmd == "!buy_harvest" || cmd == "!buy_ore" ||
-            cmd == "!buy_crystal" || cmd == "!buy_relic") return true;
-        return cmd.StartsWith("!quest,", StringComparison.Ordinal) &&
-            int.TryParse(cmd.Substring(7), out int qi) && qi >= 0 && qi < 64;
+            cmd == "!buy_crystal" || cmd == "!buy_relic" ||
+            cmd == "!relic_reroll" || cmd == "!qc_global" || cmd == "!qc_slot") return true;
+        foreach (var prefix in new[] { "!quest,", "!relic_pick,", "!card_pick,", "!card_reroll,",
+            "!letter_pick,", "!letter_reroll,", "!qcard_pick,", "!qcard_reroll," })
+        {
+            if (cmd.StartsWith(prefix, StringComparison.Ordinal))
+                return int.TryParse(cmd.Substring(prefix.Length), out int idx) && idx >= 0 && idx < 64;
+        }
+        return false;
     }
 
     // A request is consumed even on rejection. A stale packet can never award a second clear.

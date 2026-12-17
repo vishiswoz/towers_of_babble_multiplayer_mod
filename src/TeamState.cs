@@ -123,87 +123,13 @@ public sealed partial class Plugin
         return relicsById.TryGetValue(id, out var def) ? def : null;
     }
 
-    static string StripTags(string text)
-    {
-        if (string.IsNullOrEmpty(text)) return "";
-        var sb = new System.Text.StringBuilder(text.Length);
-        bool inTag = false;
-        for (int i = 0; i < text.Length; i++)
-        {
-            char c = text[i];
-            if (c == '<') { inTag = true; continue; }
-            if (c == '>') { inTag = false; continue; }
-            if (!inTag) sb.Append(c == '\r' || c == '\n' ? ' ' : c);
-        }
-        return sb.ToString().Trim();
-    }
-
     string DraftSummary()
     {
-        var options = new List<string>();
-        string title = "";
-        if (Relics.DraftOpen)
-        {
-            title = "Relic";
-            foreach (var d in Relics.Offer)
-            {
-                if (d == null) continue;
-                string desc = StripTags(Relics.DescFor(d));
-                string entry = string.IsNullOrEmpty(desc) ? d.name : d.name + "\n" + desc;
-                if (entry.Length > 240) entry = entry.Substring(0, 237) + "...";
-                options.Add(entry);
-            }
-            if (Relics.CanRerollOffer) options.Add("Reroll");
-        }
-        else if (game.LetterDraftOpen)
-        {
-            title = "Crystal";
-            for (int i = 0; i < game.LetterDraftCount; i++)
-                if (game.TryGetLetterDraftSlot(i, out var slot))
-                    options.Add($"{slot.Letter} {slot.StatName} {slot.StatValue}".Trim());
-        }
-        else if (GameBindings.GcCardOpen(game))
-        {
-            title = "Ore";
-            var types = GameBindings.GcCardType(game);
-            var values = GameBindings.GcCardValue(game);
-            int cardCount = GameBindings.GcCardCount(game);
-            for (int i = 0; i < cardCount; i++)
-            {
-                object type = types.GetValue(i);
-                options.Add(Call(game, "BuffTitle", type) + " " + Call(game, "BuffAmountText", type, values[i]));
-            }
-            if (options.Count == 1 && !GameBindings.GcCardRerolled(game)[0]) options.Add("Reroll");
-        }
-        else if (game.QuestCardsOpen)
-        {
-            title = "Quest bonus";
-            int qcCount = GameBindings.GcQcValue(game).Length;
-            for (int i = 0; i < qcCount; i++)
-                if (game.TryGetQuestCardSlot(i, out var slot))
-                    options.Add($"{slot.StatName} {slot.StatValue}");
-        }
-        else if (game.QuestChoiceOpen)
-        {
-            title = "Quest reward";
-            options.Add("Global bonus");
-            if (game.QuestSlotUpgradeAvailable) options.Add("Extra modifier slot");
-        }
-        else if (GameBindings.GcQuestClaim(game) != null)
-        {
-            lan.Room.Team.Draft("", Array.Empty<string>(), resetVote);
-            resetVote = false;
-            return "Bonus modifier slot";
-        }
-        else if (game.ChoiceModalOpen) options.Add("Team upgrade");
-        else if (SticksAndStones.Meta.EscapeMenu.Open)
-        {
-            lan.Room.Team.Draft("", Array.Empty<string>());
-            return "Host paused";
-        }
-        lan.Room.Team.Draft(title, title == "" ? Array.Empty<string>() : options.ToArray(), resetVote);
+        lan.Room.Team.Draft("", Array.Empty<string>(), resetVote);
         resetVote = false;
-        return options.Count == 0 ? "" : "Draft open    " + string.Join("   /   ", options);
+        if (GameBindings.GcQuestClaim(game) != null) return "Bonus modifier slot";
+        if (SticksAndStones.Meta.EscapeMenu.Open) return "Host paused";
+        return "";
     }
 
     byte[] CaptureTeam()

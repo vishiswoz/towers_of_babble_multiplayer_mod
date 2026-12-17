@@ -27,8 +27,8 @@ public sealed partial class Plugin
         Before(typeof(WaveManager), "get_LiveScore", nameof(Score));
         foreach (var name in new[] { "UIContinueEndless", "UIOpenDangerConfirm", "UIStopDanger", "UISetCombatSpeed", "SetCombatSpeed", "EndEndlessRun" })
             Before(typeof(WaveManager), name, nameof(HostWaveControl));
-        foreach (var name in new[] { "Pick", "RerollOffer" })
-            Before(typeof(Relics), name, nameof(BlockGuestDraft));
+        Before(typeof(Relics), "Pick", nameof(GuestRelicPick));
+        Before(typeof(Relics), "RerollOffer", nameof(GuestRelicReroll));
         Before(typeof(Relics), "OpenBuyDraft", nameof(BuyRelic));
         foreach (var name in new[] { "TickLive", "ClaimMinor", "ClaimMajor" })
             Before(typeof(Quests), name, nameof(Simulation));
@@ -61,9 +61,16 @@ public sealed partial class Plugin
         Before(gc, "UIClaimQuest", nameof(ClaimQuest));
         Before(gc, "UIHint", nameof(GuestHint));
         Before(gc, "CloseHint", nameof(GuestCloseHint));
-        foreach (var m in new[] { "ApplyCard", "RerollCard", "QuestChoicePickGlobal", "QuestChoicePickSlot",
-            "QuestCardTake", "QuestCardReroll", "LetterDraftTake", "LetterDraftReroll", "ApplyQuestGlobal", "ApplyQuestCard" })
-            Before(gc, m, nameof(BlockGuestDraft));
+        Before(gc, "ApplyCard", nameof(GuestCardPick));
+        Before(gc, "RerollCard", nameof(GuestCardReroll));
+        Before(gc, "LetterDraftTake", nameof(GuestLetterPick));
+        Before(gc, "LetterDraftReroll", nameof(GuestLetterReroll));
+        Before(gc, "QuestChoicePickGlobal", nameof(GuestQuestGlobal));
+        Before(gc, "QuestChoicePickSlot", nameof(GuestQuestSlot));
+        Before(gc, "QuestCardTake", nameof(GuestQuestCardPick));
+        Before(gc, "QuestCardReroll", nameof(GuestQuestCardReroll));
+        foreach (var m in new[] { "ApplyQuestGlobal", "ApplyQuestCard" })
+            Before(gc, m, nameof(Simulation));
         Before(typeof(Building), "DetachLastMod", nameof(Peel));
     }
 
@@ -131,7 +138,7 @@ public sealed partial class Plugin
             }
             return false;
         }
-        if (!WaveState.Combat && instance.lastFrame.Choice.Length == 0) return true;
+        if (!WaveState.Combat) return true;
         GameBindings.GcCameraPan(__instance);
         GameBindings.GcPeekInspect(__instance);
         return false;
@@ -205,10 +212,21 @@ public sealed partial class Plugin
         return true;
     }
 
-    static bool BlockGuestDraft()
+    static bool GuestRelicPick(int __0) => ForwardDraft("!relic_pick," + __0);
+    static bool GuestRelicReroll() => ForwardDraft("!relic_reroll");
+    static bool GuestCardPick(int __0) => ForwardDraft("!card_pick," + __0);
+    static bool GuestCardReroll(int __0) => ForwardDraft("!card_reroll," + __0);
+    static bool GuestLetterPick(int __0) => ForwardDraft("!letter_pick," + __0);
+    static bool GuestLetterReroll(int __0) => ForwardDraft("!letter_reroll," + __0);
+    static bool GuestQuestGlobal() => ForwardDraft("!qc_global");
+    static bool GuestQuestSlot() => ForwardDraft("!qc_slot");
+    static bool GuestQuestCardPick(int __0) => ForwardDraft("!qcard_pick," + __0);
+    static bool GuestQuestCardReroll(int __0) => ForwardDraft("!qcard_reroll," + __0);
+
+    static bool ForwardDraft(string cmd)
     {
         if (!Guest) return true;
-        instance.Toast("Use the Shared Draft panel to choose an option.");
+        instance.SendAction(cmd);
         return false;
     }
 
@@ -245,7 +263,7 @@ public sealed partial class Plugin
     {
         if (!lan.Connected) return false;
         var seat = lan.Room.Seats[lan.Me];
-        if (lastFrame?.Choice.Length > 0) { Toast("Choose an option in the Shared Draft panel first."); return false; }
+        if (lastFrame?.Choice == "Bonus modifier slot") { Toast("Place the Bonus Modifier Slot first."); return false; }
         if (!lan.Room.Prep || lan.Room.State == null || lastFrame == null || waiting >= 0 || seat.Pending != "")
         {
             Toast("Waiting for the current action.");

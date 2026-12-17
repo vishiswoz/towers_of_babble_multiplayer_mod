@@ -189,7 +189,9 @@ public sealed partial class Plugin : BaseUnityPlugin
             team.WaveTimerBy = 0;
             return;
         }
-        bool modalBlocked = EscapeMenu.Open || game.ChoiceModalOpen || GameBindings.GcQuestClaim(game) != null;
+        bool anyDraftOpen = game.ChoiceModalOpen ||
+            guestDrafts.Any(kv => lan.Room.Seats.TryGetValue(kv.Key, out var s) && s.Connected && kv.Value.AnyOpen);
+        bool modalBlocked = EscapeMenu.Open || anyDraftOpen || GameBindings.GcQuestClaim(game) != null;
         if (lan.Room.Unanimous && !modalBlocked)
         {
             waveTimerEnd = default;

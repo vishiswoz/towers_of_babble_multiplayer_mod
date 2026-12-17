@@ -26,8 +26,8 @@ public sealed partial class Plugin
     readonly Dictionary<int, Vector3> cursorMotion = new Dictionary<int, Vector3>();
     int dismissedResults;
     float teamScale = 1;
-    Rect voteBounds, timerBounds, stripBounds, resultsBounds;
-    GUIStyle teamText, teamWrapText;
+    Rect timerBounds, stripBounds, resultsBounds;
+    GUIStyle teamText;
     Texture2D cursorIcon;
 
     Texture2D CursorIcon()
@@ -65,25 +65,8 @@ public sealed partial class Plugin
         GUI.color = saved;
     }
 
-    void TextAt(Rect rect, string value, int size, Color color, TextAnchor align = TextAnchor.MiddleLeft, bool wrap = false)
+    void TextAt(Rect rect, string value, int size, Color color, TextAnchor align = TextAnchor.MiddleLeft)
     {
-        if (wrap)
-        {
-            if (teamWrapText == null)
-                teamWrapText = new GUIStyle(GUI.skin.label)
-                {
-                    fontStyle = FontStyle.Normal,
-                    clipping = TextClipping.Clip,
-                    richText = false,
-                    wordWrap = true,
-                    padding = new RectOffset(0, 0, 0, 0)
-                };
-            teamWrapText.fontSize = size;
-            teamWrapText.alignment = align;
-            teamWrapText.normal.textColor = color;
-            GUI.Label(rect, value, teamWrapText);
-            return;
-        }
         if (teamText == null)
             teamText = new GUIStyle(GUI.skin.label)
             {
@@ -108,7 +91,6 @@ public sealed partial class Plugin
 
     void DrawTeam(float width, float height, float scale)
     {
-        voteBounds = default;
         timerBounds = default;
         stripBounds = default;
         resultsBounds = default;
@@ -141,8 +123,6 @@ public sealed partial class Plugin
             topY += 46;
         }
         DrawToasts(width, topY);
-        if (Guest && team.Choices.Length > 0)
-            DrawDraft(team, width, height);
     }
 
     void DrawTeamStrip()
@@ -312,46 +292,6 @@ public sealed partial class Plugin
         }
     }
 
-    void DrawDraft(TeamPlay team, float width, float height)
-    {
-        float rowsH = 0;
-        for (int i = 0; i < team.Choices.Length; i++)
-            rowsH += team.Choices[i].IndexOf('\n') >= 0 ? 70 : 36;
-        float h = 82 + rowsH;
-        float panelW = 360;
-        float x = width - panelW - 16;
-        float y = Mathf.Max(8, Mathf.Min(112, height - h - 8));
-        Color mine = PlayerColor(lan.Me);
-        voteBounds = new Rect(x, y, panelW, h);
-        Plate(voteBounds, mine);
-        TextAt(new Rect(x + 14, y + 7, panelW - 28, 25), team.Title + "   /   Shared draft", 16, paper);
-        TextAt(new Rect(x + 14, y + 32, panelW - 28, 18), "Anyone can click an option.", 12, muted);
-        float curY = y + 54;
-        for (int i = 0; i < team.Choices.Length; i++)
-        {
-            int option = i + 1;
-            string label = team.Choices[i];
-            int nl = label.IndexOf('\n');
-            float rowH = nl >= 0 ? 64 : 32;
-            var row = new Rect(x + 10, curY, panelW - 20, rowH);
-            bool hover = row.Contains(Event.current.mousePosition);
-            Fill(row, new Color(1, 1, 1, hover ? .18f : .07f));
-            if (nl >= 0)
-            {
-                string title = label.Substring(0, nl);
-                string desc = label.Substring(nl + 1);
-                TextAt(new Rect(row.x + 10, row.y + 4, row.width - 20, 20), title, 14, hover ? mine : paper);
-                TextAt(new Rect(row.x + 10, row.y + 24, row.width - 20, 36), desc, 11, muted, TextAnchor.UpperLeft, true);
-            }
-            else
-            {
-                TextAt(new Rect(row.x + 10, row.y, row.width - 20, 32), label, label.Length > 28 ? 12 : 13, hover ? mine : paper);
-            }
-            if (GUI.Button(row, "", GUIStyle.none)) lan.PickDraft(option);
-            curY += rowH + 5;
-        }
-        TextAt(new Rect(x + 14, y + h - 21, panelW - 28, 18), "Shared resources · first click applies", 11, muted);
-    }
 
     void DrawResults(TeamPlay team, float width, float height)
     {

@@ -32,9 +32,9 @@ Press **F8** at any time to open or hide the room panel.
 - **Teammate cursors:** Live cursors and translucent placement/move previews appear during preparation without reserving cells.
 - **Starting waves:** Clicking **Start Wave** (or **F8 → Ready up**) marks you ready and starts a **30-second countdown** banner at the top of the screen showing who is ready. Anyone can click **Ready now** to launch as soon as everyone is ready, or click **Cancel timer** to stop the countdown.
 
-### 4. Shared resources, upgrades, and personal hints/rerolls
-- **Shared upgrades & drafts:** Wood, ore, and crystal balances and upgrades are shared across the team. Any player can click any upgrade button (rack, harvest, ore, crystal, relic, quests) or pick an option directly when a draft opens.
-- **Individual hints & rerolls:** Rack rerolls and letter hints track their cost escalation individually per player while spending from the shared pool.
+### 4. Shared resources, upgrades, and personal rolls
+- **Shared resources & board upgrades:** Wood, ore, and crystal balances and upgrades apply across the whole team. Any player can click any upgrade button (rack, harvest, ore, crystal, relic, quests) at any time.
+- **Independent draft UI, hints, & rerolls:** When you buy a Relic, Ore/Crystal upgrade, or Quest reward, you get your own independent roll in the game's native draft screen while the chosen upgrade still benefits everyone. Rack rerolls and letter hints also track their cost escalation individually per player.
 
 ### 5. Reconnects, victory, and solo progress
 - **Reconnects:** Dropped guests can reconnect automatically or via **F8 → Reconnect now** (or a fresh Steam invite). Their seat, rack, inventory, and buildings stay reserved while the team continues playing. If someone leaves permanently, the host can click **Take over P#'s buildings** in **F8**.

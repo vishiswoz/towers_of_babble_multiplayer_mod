@@ -284,12 +284,10 @@ public sealed partial class Plugin
         Call(game,"BuyHarvestUpgrade");
         Call(game,"BuyRackUpgrade");
         Call(game,"OpenCards",false,false);
-        if(DraftSummary().Length==0) throw new Exception("ore offer");
+        if(!GameBindings.GcCardOpen(game)) throw new Exception("ore offer");
         Call(game,"ApplyCard",0);
         Call(game,"OpenCards",true,false);
-        if(!game.LetterDraftOpen || DraftSummary().Length==0) throw new Exception("crystal offer");
-        for(int i=0;i<12;i++){probe.Tick();yield return new WaitForSecondsRealtime(.03f);}
-        if(probe.Room.Team.Title!="Crystal" || probe.Room.Team.Choices.Length<1) throw new Exception("card options");
+        if(!game.LetterDraftOpen) throw new Exception("crystal offer");
         int voteRevision=probe.Room.Seats[2].Revision;
         int balance=game.Store.Get("crystal");
         probe.Vote(1);

@@ -48,7 +48,7 @@ public sealed partial class Plugin
     bool IsOverCoopUi(Vector2 screen)
     {
         var gui = new Vector2(screen.x, Screen.height - screen.y) / teamScale;
-        return voteBounds.Contains(gui) || timerBounds.Contains(gui) || stripBounds.Contains(gui) ||
+        return timerBounds.Contains(gui) || stripBounds.Contains(gui) ||
             resultsBounds.Contains(gui) || (visible && panel.Contains(gui));
     }
 

@@ -28,6 +28,7 @@ public sealed partial class Plugin
     readonly Dictionary<int, int> guestHintsUsed = new Dictionary<int, int>();
     readonly Dictionary<int, int> guestHintPaid = new Dictionary<int, int>();
     readonly Dictionary<int, bool> guestPrimaryUsed = new Dictionary<int, bool>();
+    readonly Dictionary<int, GuestDraft> guestDrafts = new Dictionary<int, GuestDraft>();
     readonly Dictionary<int, string> signatures = new Dictionary<int, string>();
 
     static T Read<T>(object obj, string name) => GameBindings.Read<T>(obj, name);
@@ -41,6 +42,7 @@ public sealed partial class Plugin
         shots.Clear(); inspected.Clear();
         stock.Clear(); signatures.Clear();
         guestRerollCost.Clear(); guestHintsUsed.Clear(); guestHintPaid.Clear(); guestPrimaryUsed.Clear();
+        guestDrafts.Clear();
         itemSerial = 0;
         waveTimerEnd = default;
         waveTimerBy = 0;
@@ -79,6 +81,16 @@ public sealed partial class Plugin
         if (b?.specials != null) s.Specials = b.specials;
         if (b?.entries != null) foreach (var entry in b.entries) s.Entries.Add((entry.letter, entry.key, entry.value));
         return s;
+    }
+
+    GuestDraft DraftFor(int id)
+    {
+        if (!guestDrafts.TryGetValue(id, out var d))
+        {
+            d = new GuestDraft(LevelContext.Seed, id);
+            guestDrafts[id] = d;
+        }
+        return d;
     }
 
     static int CellKey(Vector2Int cell) => (cell.y << 16) | (ushort)cell.x;
@@ -177,7 +189,8 @@ public sealed partial class Plugin
             if (lan.Room.Seats.TryGetValue(pair.Key, out var seat))
             {
                 int reroll = guestRerollCost.TryGetValue(pair.Key, out int rc) ? rc : 0;
-                seat.Frame = Board.EncodeForGuest(shared, pair.Value.Select(Describe), reroll);
+                byte[] draft = guestDrafts.TryGetValue(pair.Key, out var gd) ? gd.Encode() : null;
+                seat.Frame = Board.EncodeForGuest(shared, pair.Value.Select(Describe), reroll, draft);
             }
     }
 
@@ -185,7 +198,7 @@ public sealed partial class Plugin
     // overwrite a different player's ghost, selection, staged tiles or cursor.
     bool UsePlayer(int id, GuestRack hand, string command)
     {
-        if (EscapeMenu.Open || !waves.InPrep || waves.GameOver || game.ChoiceModalOpen || GameBindings.GcQuestClaim(game) != null)
+        if (EscapeMenu.Open || !waves.InPrep || waves.GameOver || GameBindings.GcQuestClaim(game) != null)
             return false;
         var inventory = GameBindings.GcInventory(game);
         var local = inventory.ToArray();
@@ -245,30 +258,10 @@ public sealed partial class Plugin
                 game.UIBuyHarvestUpgrade();
                 return true;
             }
-            if (command == "!buy_ore")
+            if (IsDraftCommand(command))
             {
-                if (game.Store.Get("ore") < game.NextOreUpgradeCost) return false;
-                Call(game, "OpenCards", false, false);
-                return true;
-            }
-            if (command == "!buy_crystal")
-            {
-                if (!game.CanBuyCrystalUpgrade) return false;
-                game.UIBuyCrystalUpgrade();
-                return true;
-            }
-            if (command == "!buy_relic")
-            {
-                if (!game.CanBuyRelic) return false;
-                game.UIBuyRelic();
-                return true;
-            }
-            if (command.StartsWith("!quest,", StringComparison.Ordinal))
-            {
-                if (!int.TryParse(command.Substring(7), out int qIdx) || qIdx < 0 || qIdx >= Quests.All.Count)
-                    return false;
-                game.UIClaimQuest(Quests.All[qIdx]);
-                return true;
+                DraftFor(id).WithDraft(game, () => { ok = ApplyDraftCommand(command); });
+                return ok;
             }
             hand.WithHand(game, () =>
             {
@@ -297,6 +290,114 @@ public sealed partial class Plugin
             inventory.AddRange(local);
             for (int k = 0; k < fields.Length; k++) Write(game, fields[k], saved[k]);
         }
+    }
+
+    static bool IsDraftCommand(string cmd) =>
+        cmd == "!buy_ore" || cmd == "!buy_crystal" || cmd == "!buy_relic" ||
+        cmd == "!relic_reroll" || cmd == "!qc_global" || cmd == "!qc_slot" ||
+        cmd.StartsWith("!quest,", StringComparison.Ordinal) ||
+        cmd.StartsWith("!relic_pick,", StringComparison.Ordinal) ||
+        cmd.StartsWith("!card_pick,", StringComparison.Ordinal) ||
+        cmd.StartsWith("!card_reroll,", StringComparison.Ordinal) ||
+        cmd.StartsWith("!letter_pick,", StringComparison.Ordinal) ||
+        cmd.StartsWith("!letter_reroll,", StringComparison.Ordinal) ||
+        cmd.StartsWith("!qcard_pick,", StringComparison.Ordinal) ||
+        cmd.StartsWith("!qcard_reroll,", StringComparison.Ordinal);
+
+    static bool ParseIndex(string cmd, string prefix, out int idx)
+    {
+        idx = -1;
+        return cmd.StartsWith(prefix, StringComparison.Ordinal) &&
+            int.TryParse(cmd.Substring(prefix.Length), out idx) && idx >= 0 && idx < 16;
+    }
+
+    bool ApplyDraftCommand(string cmd)
+    {
+        if (cmd == "!buy_ore")
+        {
+            if (game.ChoiceModalOpen || game.Store.Get("ore") < game.NextOreUpgradeCost) return false;
+            Call(game, "OpenCards", false, false);
+            return GameBindings.GcCardOpen(game);
+        }
+        if (cmd == "!buy_crystal")
+        {
+            if (!game.CanBuyCrystalUpgrade) return false;
+            game.UIBuyCrystalUpgrade();
+            return game.LetterDraftOpen;
+        }
+        if (cmd == "!buy_relic")
+        {
+            if (!game.CanBuyRelic) return false;
+            game.UIBuyRelic();
+            return Relics.DraftOpen;
+        }
+        if (ParseIndex(cmd, "!quest,", out int qIdx))
+        {
+            if (game.ChoiceModalOpen || qIdx >= Quests.All.Count) return false;
+            game.UIClaimQuest(Quests.All[qIdx]);
+            return true;
+        }
+        if (ParseIndex(cmd, "!relic_pick,", out int rp))
+        {
+            if (!Relics.DraftOpen || rp >= Relics.Offer.Length || Relics.Offer[rp] == null) return false;
+            Relics.Pick(rp);
+            return true;
+        }
+        if (cmd == "!relic_reroll")
+        {
+            if (!Relics.DraftOpen || !Relics.CanRerollOffer) return false;
+            Relics.RerollOffer();
+            return true;
+        }
+        if (ParseIndex(cmd, "!card_pick,", out int cp))
+        {
+            if (!GameBindings.GcCardOpen(game) || game.LetterDraftOpen || cp >= GameBindings.GcCardCount(game)) return false;
+            GameBindings.GcApplyCard(game, cp);
+            return true;
+        }
+        if (ParseIndex(cmd, "!card_reroll,", out int cr))
+        {
+            if (!GameBindings.GcCardOpen(game) || game.LetterDraftOpen || cr >= GameBindings.GcCardCount(game)) return false;
+            GameBindings.GcRerollCard(game, cr);
+            return true;
+        }
+        if (ParseIndex(cmd, "!letter_pick,", out int lp))
+        {
+            if (!game.LetterDraftOpen || lp >= game.LetterDraftCount) return false;
+            game.LetterDraftTake(lp);
+            return true;
+        }
+        if (ParseIndex(cmd, "!letter_reroll,", out int lr))
+        {
+            if (!game.LetterDraftOpen || lr >= game.LetterDraftCount) return false;
+            game.LetterDraftReroll(lr);
+            return true;
+        }
+        if (cmd == "!qc_global")
+        {
+            if (!game.QuestChoiceOpen) return false;
+            game.QuestChoicePickGlobal();
+            return true;
+        }
+        if (cmd == "!qc_slot")
+        {
+            if (!game.QuestChoiceOpen || !game.QuestSlotUpgradeAvailable) return false;
+            game.QuestChoicePickSlot();
+            return true;
+        }
+        if (ParseIndex(cmd, "!qcard_pick,", out int qp))
+        {
+            if (!game.QuestCardsOpen || qp >= GameBindings.GcQcValue(game).Length) return false;
+            game.QuestCardTake(qp);
+            return true;
+        }
+        if (ParseIndex(cmd, "!qcard_reroll,", out int qr))
+        {
+            if (!game.QuestCardsOpen || qr >= GameBindings.GcQcValue(game).Length) return false;
+            game.QuestCardReroll(qr);
+            return true;
+        }
+        return false;
     }
 
     bool ApplyAction(int player, List<UnitDef> inventory, BuildAction action, Building dragging)
