@@ -3,17 +3,28 @@
     <TargetFramework>net472</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Version>0.8.0</Version>
-    <GameDir Condition="'$(GameDir)'==''">E:\SteamLibrary\steamapps\common\Towers of Babble</GameDir>
+    <GameDir Condition="'$(GameDir)'=='' and Exists('E:\SteamLibrary\steamapps\common\Towers of Babble')">E:\SteamLibrary\steamapps\common\Towers of Babble</GameDir>
+    <GameDir Condition="'$(GameDir)'==''">C:\Program Files (x86)\Steam\steamapps\common\Towers of Babble</GameDir>
     <Managed>$(GameDir)\TowersOfBabble_Data\Managed</Managed>
+    <BepInExCore>$(GameDir)\BepInEx\core</BepInExCore>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
     <Reference Include="Assembly-CSharp;Unity.InputSystem;com.rlabrecque.steamworks.net;UnityEngine;UnityEngine.CoreModule;UnityEngine.ScreenCaptureModule;UnityEngine.IMGUIModule;UnityEngine.InputLegacyModule;UnityEngine.UIModule;UnityEngine.TextRenderingModule;netstandard">
       <HintPath>$(Managed)\%(Identity).dll</HintPath>
       <Private>false</Private>
     </Reference>
-    <PackageReference Include="BepInEx.BaseLib" Version="5.4.20" PrivateAssets="all"/>
-    <PackageReference Include="HarmonyX" Version="2.7.0" PrivateAssets="all"/>
+  </ItemGroup>
+  <ItemGroup Condition="Exists('$(BepInExCore)\BepInEx.dll')">
+    <Reference Include="BepInEx;0Harmony">
+      <HintPath>$(BepInExCore)\%(Identity).dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup Condition="!Exists('$(BepInExCore)\BepInEx.dll')">
+    <PackageReference Include="BepInEx.BaseLib" Version="5.4.20" PrivateAssets="all" />
+    <PackageReference Include="HarmonyX" Version="2.7.0" PrivateAssets="all" />
   </ItemGroup>
   <Target Name="DeployPlugin" AfterTargets="Build"
           Condition="'$(DeploySharedKingdom)' == 'true' and '$(Configuration)' == 'Release' and '$(DesignTimeBuild)' != 'true' and Exists('$(GameDir)\BepInEx\core\BepInEx.dll')">

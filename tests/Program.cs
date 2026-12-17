@@ -453,15 +453,18 @@ Check(voteTeam.ResolveVote(new[] { 1, 2 }, out int duoOpt, out _) && duoOpt == 2
 
 var takeoverRoom = new Room();
 takeoverRoom.Observe("FORT", 1, true, "DOCTOR");
-takeoverRoom.Locked = true;
 int seatId = takeoverRoom.Join("steam:999");
-takeoverRoom.Command(seatId, takeoverRoom.Seats[seatId].Revision + "|FORT");
 int otherId = takeoverRoom.Join("steam:888");
+takeoverRoom.SetRack(seatId, "FORT");
+takeoverRoom.SetRack(otherId, "AXE");
+takeoverRoom.Command(seatId, takeoverRoom.Seats[seatId].Revision + "|FORT");
 takeoverRoom.Command(otherId, takeoverRoom.Seats[otherId].Revision + "|AXE");
+takeoverRoom.Locked = true;
 int rejoinedId = takeoverRoom.Join("steam:999");
 Check(rejoinedId == seatId && takeoverRoom.Seats[otherId].Pending == "AXE", "immediate seat reclaim preserves teammates");
 
 // Burst >40 pointer messages in one tick without disconnecting over TCP.
+a.Dispose(); b.Dispose(); host.Dispose();
 using var burstHost = new Lan();
 burstHost.Host("654321", IPAddress.Loopback);
 using var burstGuest = new Lan();

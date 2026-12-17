@@ -136,7 +136,7 @@ public sealed partial class Plugin
             SyncInventory(b);
             SyncStructures(b);
             var chrome = GameBindings.GcActionChrome(game);
-            if (chrome && GameBindings.ChromeBound(chrome))
+            if (chrome != null && GameBindings.ChromeBound(chrome))
                 GameBindings.ChromeSyncTarget(chrome);
             SyncEnemies(b);
             lastFrame = b;
