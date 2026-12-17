@@ -23,9 +23,9 @@ string key=Guid.NewGuid().ToString("N");
 Check(SteamInvite.Parse("game.exe "+SteamInvite.Format(76561198000000001,key),out ulong account,out string token) &&
     account==76561198000000001 && token==key, "Steam cold launch and invite address");
 Check(SteamInvite.Parse("game.exe \""+SteamInvite.Format(76561198000000001,key)+"\"",out _,out _),"quoted Steam startup argument");
-Check(!SteamInvite.Parse("+sharedkingdom7 12."+key,out _,out _) &&
-    !SteamInvite.Parse("+sharedkingdom8 12.bad",out _,out _) &&
-    !SteamInvite.Parse("+sharedkingdom8 0."+key,out _,out _),"old and invalid invites ignored");
+Check(!SteamInvite.Parse("+sharedkingdom8 12."+key,out _,out _) &&
+    !SteamInvite.Parse("+sharedkingdom9 12.bad",out _,out _) &&
+    !SteamInvite.Parse("+sharedkingdom9 0."+key,out _,out _),"old and invalid invites ignored");
 var wire=new SteamWire(true);
 var random=new byte[520000];
 new Random(42).NextBytes(random);
@@ -261,7 +261,7 @@ foreach(var peer in new[]{a,b,c})
 Check(BuildAction.Parse("@T,-20,2,0,0",out var target) && target.X==2 &&
     !BuildAction.Parse("@T,-20,3,0,0",out _) && !BuildAction.Parse("@T,-20,1,0,9",out _),"bounded tower targeting");
 bool incompatible=false;
-try { new Room().Read(r.Snapshot(2).Replace("SK8|","SK7|")); } catch(FormatException) { incompatible=true; }
+try { new Room().Read(r.Snapshot(2).Replace("SK9|","SK8|")); } catch(FormatException) { incompatible=true; }
 Check(incompatible,"previous protocol rejected");
 bool truncated=false;
 var packet=Convert.FromBase64String(r.Seats[2].Frame);
@@ -432,6 +432,50 @@ hand.SyncCapacity(game);
 Check(hand.Tiles.Length==2 && string.Concat(game.StagedLetters)=="D" && string.Concat(game.RackTiles)=="OCTOR","shared upgrade draws only new capacity and preserves host staging");
 hand.NextRound(game);
 Check(hand.Tiles.Length==8 && game.HostStateOk,"wave refill to upgraded capacity");
+
+// Verify new SK9 shared-once encoding, cooperative vote resolution, reconnect takeover, and TCP burst handling.
+var sharedBytes = board.EncodeShared();
+var g2 = Board.Decode(Board.EncodeForGuest(sharedBytes, new[] { new ItemState { Id = 10, Word = "axe" } }));
+var g3 = Board.Decode(Board.EncodeForGuest(sharedBytes, new[] { new ItemState { Id = 11, Word = "doctor" } }));
+Check(g2.Hand.Single().Word == "axe" && g3.Hand.Single().Word == "doctor" && g2.Wood == 50, "shared-once board encoding");
+
+var voteTeam = new TeamPlay(1, "FORT", new[] { 1, 2, 3, 4 });
+voteTeam.Draft("Crystal", new[] { "A", "B", "C" });
+voteTeam.Votes[1] = 1; voteTeam.Votes[2] = 2;
+Check(!voteTeam.ResolveVote(new[] { 1, 2, 3, 4 }, out _, out bool tie1) && !tie1, "no majority yet with 2/4 votes");
+voteTeam.Votes[3] = 2; voteTeam.Votes[4] = 1;
+Check(!voteTeam.ResolveVote(new[] { 1, 2, 3, 4 }, out _, out bool tie2) && tie2, "4-player 2-2 tie detected");
+voteTeam.Votes[3] = 1;
+Check(voteTeam.ResolveVote(new[] { 1, 2, 3, 4 }, out int winOpt, out bool tie3) && winOpt == 1 && !tie3, "strict majority resolves vote");
+voteTeam.Votes.Clear();
+voteTeam.Votes[1] = 2; voteTeam.Votes[2] = 2;
+Check(voteTeam.ResolveVote(new[] { 1, 2 }, out int duoOpt, out _) && duoOpt == 2, "unanimous duo vote resolves");
+
+var takeoverRoom = new Room();
+takeoverRoom.Observe("FORT", 1, true, "DOCTOR");
+takeoverRoom.Locked = true;
+int seatId = takeoverRoom.Join("steam:999");
+takeoverRoom.Command(seatId, takeoverRoom.Seats[seatId].Revision + "|FORT");
+int otherId = takeoverRoom.Join("steam:888");
+takeoverRoom.Command(otherId, takeoverRoom.Seats[otherId].Revision + "|AXE");
+int rejoinedId = takeoverRoom.Join("steam:999");
+Check(rejoinedId == seatId && takeoverRoom.Seats[otherId].Pending == "AXE", "immediate seat reclaim preserves teammates");
+
+// Burst >40 pointer messages in one tick without disconnecting over TCP.
+using var burstHost = new Lan();
+burstHost.Host("654321", IPAddress.Loopback);
+using var burstGuest = new Lan();
+burstGuest.Join("127.0.0.1", "654321");
+for (int i = 0; i < 20; i++) { burstHost.Tick(); burstGuest.Tick(); Thread.Sleep(5); }
+burstHost.Room.Observe("FORT", 1, true, "DOCTOR");
+burstHost.Room.Team = new TeamPlay(5, "FORT", new[] { 1, 2 });
+for (int i = 0; i < 45; i++)
+{
+    burstGuest.Pointer = $"point|5|{i}|{i}|0|0";
+    burstGuest.Tick();
+}
+burstHost.Tick();
+Check(burstHost.Room.Seats[2].Connected && burstHost.Room.Team.Pointers[2].X == 44, "TCP handles >32 burst messages without disconnect");
 
 sealed class TestProgress : IProgressSink
 {

@@ -1,4 +1,4 @@
-# Shared Kingdom 0.7.1
+# Shared Kingdom 0.8.0
 
 Steam and LAN co-op for 2–4 players in Towers of Babble. Every player needs the same mod version.
 
@@ -6,26 +6,26 @@ Steam and LAN co-op for 2–4 players in Towers of Babble. Every player needs th
 
 1. Close the game. In your Steam Library, right-click **Towers of Babble** → **Manage** → **Browse local files**.
 2. Extract [BepInEx 5 for Windows x64](https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x64_5.4.23.6.zip) into the folder containing `TowersOfBabble.exe`. Skip this step if BepInEx 5 is already installed.
-3. Extract [Shared Kingdom 0.7.1](https://github.com/vishiswoz/towers_of_babble_multiplayer_mod/raw/main/dist/SharedKingdom-0.7.1.zip) into that same folder. Merge the `BepInEx` folders and replace the old mod DLL if prompted.
+3. Extract [Shared Kingdom 0.8.0](https://github.com/vishiswoz/towers_of_babble_multiplayer_mod/raw/main/dist/SharedKingdom-0.8.0.zip) into that same folder. Merge the `BepInEx` folders and replace the old mod DLL if prompted.
 4. Launch the game through Steam. Click **Multiplayer** below the Librarian Card.
 
 ## How to play
 
-**This version updates your normal single-player save.** Use matching game builds and join only trusted hosts. The host still uses the game's normal online scoring path.
+**This version updates your normal single-player save.** Use matching game builds and join only trusted hosts. Co-op runs do not submit to official online leaderboards or first clears.
 
 1. Choose **Host on Steam** → **Invite Steam friends**. If the overlay is unavailable, use **Choose a Steam friend**. No IP address or room code is needed.
 2. Accept the Steam invitation at the Librarian Card. Check **F8** for everyone’s Steam names. The host hides the panel and submits one word, such as COLLEAGUES.
 3. The tower picker opens for everyone. Each player chooses their own unlocked towers. **Guests press Start first** to confirm their towers. Use **Edit towers** to change your picks. When everyone is ready, the host presses **Start** to launch the map. Changing the word resets all picks. The game’s normal slot limits and level restrictions apply.
 4. Spell a word with the normal rack and submit it. Once accepted, place it with your cursor as in solo. Rejected placements leave the item available in your inventory. The owner can set targeting, move or delete their own structures where the base game allows. Teammates can attach modifiers to each other's buildings.
-5. Guests use the usual wave start control to vote ready. The host starts the wave after everyone is ready. F8 also shows votes. If the host tried early, click start again when ready. The host chooses shared purchases.
-6. After victory, stay connected. The host can press **F8** and wait for **Solo save confirmed** beside each guest before closing the room.
+5. Guests use the usual wave start control to vote ready. The host starts the wave after everyone is ready. F8 also shows votes. If the host tried early, click start again when ready. Shared upgrades and drafts are decided cooperatively via team voting.
+6. After victory, stay connected. Guests stay on the victory screen in case the host chooses **Continue Endless**. The host can press **F8** and wait for **Solo save confirmed** beside each guest before returning to the main menu.
 7. Return to the menu between sessions. Leave using the F8 room panel. Removing the plugin DLL while the game is closed uninstalls the mod.
 
-## Playing together in 0.7.1
+## Playing together in 0.8.0
 
-- **Ownership** uses numbered badges and a consistent color for each seat. P1 is gold, P2 blue, P3 pink and P4 green.
+- **Ownership** uses numbered badges and a consistent color for each seat. P1 is gold, P2 blue, P3 pink and P4 green. If a guest leaves permanently, the host can click **Take over P#'s buildings** in **F8** to transfer ownership.
 - **Teammate cursors** follow the board as you pan and zoom. During preparation, a translucent outline shows a teammate's planned placement, move or modifier target. The preview shares the held word and leaves the rest of their hand private. It does not reserve cells.
-- **Voting** opens with **F8** during preparation. Pick the next purchase or suggest saving resources. When the host opens an upgrade draft, everyone can vote on the choices shown. Click your vote again to withdraw it. Votes reset on a new draft or reroll. The host makes the final selection.
+- **Cooperative voting** opens automatically when someone votes on a purchase in **F8** or when an upgrade/relic/quest draft opens. The majority vote (or unanimous decision in 2-player) automatically executes the chosen option. Click your vote again to withdraw it. On a tied draft, players can change votes or the host can break the tie.
 - **Team results** show waves, points, gathered resources and each player's words, rack clears, building placements, modifiers, damage and healing. Damage and healing follow the building's owner. Select **Hide** to collapse the panel and **Team results** to reopen it.
 
 ## Reconnect
@@ -55,12 +55,12 @@ A victory unlocks the level word in each connected player's collection. For exam
 
 Each guest checks the saved clear and rank points on disk and sends a confirmation. Save files stay on their own PCs. Repeated updates cannot award a second clear in the same run. Endless play adds the increase in score. A returning guest can catch up on the current run while the host keeps it open. Wait for the guest's save confirmation before starting another run.
 
-## Shared gameplay in 0.7.1
+## Shared gameplay in 0.8.0
 
-The host sends the current state roughly every 75 ms. Each guest receives the same board plus their own rack and inventory. Version 0.7.1 uses protocol SK8. Every PC must update before joining.
+The host polls incoming commands every frame and sends state snapshots roughly every 66 ms (plus immediately when a guest action resolves during prep). Each guest receives the same board plus their own rack and inventory, with smooth enemy interpolation during combat. Version 0.8.0 uses protocol SK9. Every PC must update before joining.
 
 - Wood, ore and crystal purchases share resource balances, spending, rack capacity, harvesting bonuses, global stats and letter upgrades. Items keep the letter effects they had when spelled.
-- The host chooses drafts and claims quests. Guests see a read-only summary during choices. The game applies the reward once on the host. Updates carry the resulting bonuses, relics, active quests and progress.
+- Shared upgrades and drafts are decided cooperatively by majority vote. Once a clear majority or unanimous vote is reached, the game applies the reward once on the host. Updates carry the resulting bonuses, relics, active quests and progress.
 - Towers report their effective stats, semantic bonuses, specials, modifier slots, targeting, aura bonuses and damage. A teammate can attach a modifier. The owner controls targeting during preparation.
 - Guests follow host wave timing, speed, live score, enemy health, status durations and match statistics. The host simulates combat, production and harvesting.
 

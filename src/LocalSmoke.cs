@@ -281,12 +281,17 @@ public sealed partial class Plugin
         if(!probe.Room.State.Buildings.Any(t=>t.Mods.Count==1)) throw new Exception("modifier "+probe.Room.Seats[2].Feedback);
         Logger.LogInfo("SMOKE guest modifier linked to teammate on host");
         foreach(var key in currencies) game.Store.Add(key,2000);
-        Call(game,"BuyHarvestUpgrade");
-        Call(game,"BuyRackUpgrade");
-        Call(game,"OpenCards",false,false);
-        if(DraftSummary().Length==0) throw new Exception("ore offer");
-        Call(game,"ApplyCard",0);
-        Call(game,"OpenCards",true,false);
+        executingTeamVote = true;
+        try
+        {
+            Call(game,"BuyHarvestUpgrade");
+            Call(game,"BuyRackUpgrade");
+            Call(game,"OpenCards",false,false);
+            if(DraftSummary().Length==0) throw new Exception("ore offer");
+            Call(game,"ApplyCard",0);
+            Call(game,"OpenCards",true,false);
+        }
+        finally { executingTeamVote = false; }
         if(!game.LetterDraftOpen || DraftSummary().Length==0) throw new Exception("crystal offer");
         for(int i=0;i<12;i++){probe.Tick();yield return new WaitForSecondsRealtime(.03f);}
         if(probe.Room.Team.Title!="Crystal" || probe.Room.Team.Choices.Length<1) throw new Exception("card options");
@@ -301,7 +306,9 @@ public sealed partial class Plugin
         ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(testRoot,"vote.png"));
         yield return null;
         Logger.LogInfo("SMOKE private rack, placement, move previews and draft voting OK");
-        Call(game,"ApplyCard",0);
+        executingTeamVote = true;
+        try { Call(game,"ApplyCard",0); }
+        finally { executingTeamVote = false; }
         if(game.OreDraftsOpened!=1 || game.CrystalDraftsOpened!=1 || RunBuffs.HarvestAmountWood<1)
             throw new Exception("host upgrade purchases");
         if(!Relics.Grant("poetic")) throw new Exception("relic");
@@ -360,10 +367,10 @@ public sealed partial class Plugin
         if(planning.Cleared || !planning.Words.Contains("FORT") || !planning.Loadout.SequenceEqual(new[]{"AXE"}))
             throw new Exception("pre-victory progress or guest loadout");
         if(!(bool)Call(waves,"DevWinLevel")) throw new Exception("advance final wave");
-        for(int i=0;i<400 && (probe.Room.Awards.Points==0 || probe.Room.State!=null);i++)
+        for(int i=0;i<400 && (probe.Room.Awards.Points==0 || !probe.Room.Team.Finished);i++)
         {probe.Tick();yield return new WaitForSecondsRealtime(.025f);}
         var won=probe.Room.Awards;
-        if(!won.Cleared || won.Points==0 || probe.Room.State!=null || !won.Loadout.SequenceEqual(new[]{"AXE"}))
+        if(!won.Cleared || won.Points==0 || probe.Room.State==null || !won.Loadout.SequenceEqual(new[]{"AXE"}))
             throw new Exception("victory sync "+won.Cleared+" "+won.Points+" "+waves.GameOver);
         foreach(var peer in spectators)
             if(peer.Room.Awards?.Points!=won.Points || !peer.Room.Awards.Cleared) throw new Exception("other guest clear");
@@ -558,12 +565,12 @@ public sealed partial class Plugin
         using var guestChannel=new SteamChannel(b,2,true);
         string command=null,frame=null;
         if(!hostChannel.Ready || !guestChannel.Ready) throw new Exception("Steam not ready");
-        guestChannel.Send("SK8|guest");
+        guestChannel.Send("SK9|guest");
         hostChannel.Receive(s=>command=s);
         string input=new string('X',65000);
         hostChannel.Snapshot(input);
         guestChannel.Receive(s=>frame=s);
-        if(command!="SK8|guest" || frame!=input) throw new Exception("Steam packet transfer");
+        if(command!="SK9|guest" || frame!=input) throw new Exception("Steam packet transfer");
         Logger.LogInfo("SMOKE Steam listener, socket pair, compressed board and command OK");
     }
 

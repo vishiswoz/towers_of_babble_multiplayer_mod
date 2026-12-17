@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net472</TargetFramework>
     <LangVersion>latest</LangVersion>
-    <Version>0.7.1</Version>
+    <Version>0.8.0</Version>
     <GameDir Condition="'$(GameDir)'==''">E:\SteamLibrary\steamapps\common\Towers of Babble</GameDir>
     <Managed>$(GameDir)\TowersOfBabble_Data\Managed</Managed>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>

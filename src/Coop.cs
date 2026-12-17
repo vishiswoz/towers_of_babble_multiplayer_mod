@@ -16,19 +16,19 @@ public sealed partial class Plugin
     void PatchCoop()
     {
         PatchNative();
-        patches.Patch(AccessTools.Method(typeof(WordMastery), nameof(WordMastery.IsMastered)),
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(WordMastery), nameof(WordMastery.IsMastered)),
             prefix: new HarmonyMethod(typeof(Plugin), nameof(UsePlayerMastery)));
-        patches.Patch(AccessTools.Method(typeof(GameController), "GiveStartingUnits"),
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(GameController), "GiveStartingUnits"),
             postfix: new HarmonyMethod(typeof(Plugin), nameof(TrackBasics)));
         // DealStartingHand runs before either starter grant. Wait for both
         // native grants and their level restrictions before dealing guest hands.
-        patches.Patch(AccessTools.Method(typeof(GameController), "Awake"),
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(GameController), "Awake"),
             postfix: new HarmonyMethod(typeof(Plugin), nameof(DealGuests)));
-        patches.Patch(AccessTools.Method(typeof(GameController), "PickUp"),
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(GameController), "PickUp"),
             prefix: new HarmonyMethod(typeof(Plugin), nameof(AllowPickup)));
-        patches.Patch(AccessTools.Method(typeof(WaveManager), "EndCombat"),
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(WaveManager), "EndCombat"),
             postfix: new HarmonyMethod(typeof(Plugin), nameof(RefillGuests)));
-        patches.Patch(AccessTools.Method(typeof(WaveManager), "ComposeWave"),
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(WaveManager), "ComposeWave"),
             postfix: new HarmonyMethod(typeof(Plugin), nameof(ScaleWave)));
     }
 
@@ -65,9 +65,9 @@ public sealed partial class Plugin
     static void DealGuests(GameController __instance)
     {
         var p = instance;
-        if (p.guestScene || p.pricedLevel != __instance || p.prices == null || p.prices.Multiplier < 2 ||
+        if (!p || p.guestScene || p.pricedLevel != __instance || p.prices == null || p.prices.Multiplier < 2 ||
             !__instance.RackReady) return;
-        var inventory = Read<List<UnitDef>>(__instance, "_inventory");
+        var inventory = GameBindings.GcInventory(__instance);
         var hostStock = inventory.ToArray();
         var hostLoadout = LevelContext.Loadout.ToArray();
         try
@@ -100,13 +100,14 @@ public sealed partial class Plugin
     static void RefillGuests()
     {
         var p = instance;
-        if (!p.pricedLevel || !LevelContext.InLevel || p.prices == null) return;
+        if (!p || !p.pricedLevel || !LevelContext.InLevel || p.prices == null) return;
         foreach (var hand in p.hands.Values) hand.NextRound(p.pricedLevel);
     }
 
-    void SyncGuests(bool process)
+    bool SyncGuests(bool process)
     {
-        if (pricedLevel != game || prices == null) return;
+        if (pricedLevel != game || prices == null) return false;
+        bool resolved = false;
         var room = lan.Room;
         foreach (var pair in hands)
         {
@@ -117,11 +118,13 @@ public sealed partial class Plugin
             room.SetRack(id, hand.Tiles);
             if (!process || !room.Prep || seat.Pending == "") continue;
             room.Resolve(id, w => UsePlayer(id, hand, w));
+            resolved = true;
             string feedback = seat.Feedback;
             room.SetRack(id, hand.Tiles);
             seat.Feedback = feedback;
             status = $"P{id}   {feedback}";
         }
+        return resolved;
     }
 
     static void ScaleWave(ref WaveManager.WaveComp __result)

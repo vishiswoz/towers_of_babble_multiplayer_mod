@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using HarmonyLib;
 using SticksAndStones.Build;
 using SticksAndStones.Data;
 using SticksAndStones.Game;
@@ -20,7 +19,9 @@ public sealed partial class Plugin
     string lastRack, notice;
     string autoPick;
     int waiting = -1, sceneRun;
-    float noticeUntil;
+    float waitingSince, noticeUntil;
+    readonly Dictionary<int, (Vector3 prev, Vector3 target, float time)> enemyMotion =
+        new Dictionary<int, (Vector3, Vector3, float)>();
     static bool Guest => instance && instance.guestScene;
 
     void Toast(string text)
@@ -39,6 +40,22 @@ public sealed partial class Plugin
         SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
     }
 
+    void InterpolateEnemies()
+    {
+        if (!guestScene || !WaveState.Combat || enemyMotion.Count == 0) return;
+        float now = Time.unscaledTime;
+        foreach (var pair in actors)
+        {
+            var e = pair.Value;
+            if (!e) continue;
+            if (enemyMotion.TryGetValue(pair.Key, out var m))
+            {
+                float t = Mathf.Clamp01((now - m.time) / 0.066f);
+                e.transform.position = Vector3.Lerp(m.prev, m.target, t);
+            }
+        }
+    }
+
     void FollowHost()
     {
         var room = lan.Room;
@@ -55,8 +72,9 @@ public sealed partial class Plugin
             // During a cold launch the intro uses a temporary level and
             // GameController.Awake skips the rack until the menu is ready.
             if (IntroCinematic.Active || !UnitDatabase.Loaded) return;
+            string levelKey = room.Level.ToLowerInvariant();
             if (b.Players < 2 || room.Level.Length == 0 || room.Level.Length > 64 ||
-                !UnitDatabase.TryGet(room.Level.ToLowerInvariant(),out _))
+                (!UnitDatabase.TryGet(levelKey, out _) && !CursedWords.Contains(levelKey)))
                 throw new InvalidOperationException("The host level is unavailable on this game build.");
             ResetWorld();
             sceneRun = b.Run;
@@ -82,42 +100,44 @@ public sealed partial class Plugin
             if (waiting >= 0 && me.Revision != waiting && me.Pending == "")
             {
                 waiting = -1;
+                waitingSince = 0;
                 if (me.Feedback != "") Toast(me.Feedback);
             }
             bool newCombat = !room.Prep && !WaveState.Combat;
             if (newCombat)
             {
-                Call(game,"ReturnPending");
-                if (Read<Building>(game,"_moving")) Call(game,"CancelMoveToOrigin");
-                Call(game,"ReturnStaging");
+                GameBindings.GcReturnPending(game);
+                if (GameBindings.GcMoving(game)) GameBindings.GcCancelMove(game);
+                GameBindings.GcReturnStaging(game);
             }
             WaveState.Current = room.Prep ? WaveState.Phase.Prep : WaveState.Phase.Combat;
             WaveState.CombatTime = b.CombatTime;
-            Write(waves,"_wave",b.Wave);
-            Write(waves,"_combatTimer",b.CombatTime);
-            Write(waves,"_combatSecs",b.Duration);
+            GameBindings.WmWave(waves) = b.Wave;
+            GameBindings.WmCombatTimer(waves) = b.CombatTime;
+            GameBindings.WmCombatSecs(waves) = b.Duration;
             ApplyTeam(b.Team);
-            Call(waves,"UpdateIndicators");
-            var amounts = Read<Dictionary<string,int>>(game.Store,"_amounts");
-            amounts["wood"]=b.Wood; amounts["ore"]=b.Ore; amounts["crystal"]=b.Crystal;
-            Write(game,"_rackUpgrades",b.RackUpgrades);
-            Write(game,"_harvestUpgrades",b.HarvestUpgrades);
-            Write(game,"_crystalUpgrades",b.CrystalUpgrades);
-            Write(game,"_rerollCost",b.Reroll);
+            GameBindings.WmUpdateIndicators(waves);
+            var amounts = Read<Dictionary<string, int>>(game.Store, "_amounts");
+            amounts["wood"] = b.Wood; amounts["ore"] = b.Ore; amounts["crystal"] = b.Crystal;
+            GameBindings.GcRackUpgrades(game) = b.RackUpgrades;
+            GameBindings.GcHarvestUpgrades(game) = b.HarvestUpgrades;
+            GameBindings.GcCrystalUpgrades(game) = b.CrystalUpgrades;
+            GameBindings.GcRerollCost(game) = b.Reroll;
             LetterBuffs.Reset();
-            foreach (var p in b.Letters) LetterBuffs.Set(p.Key,p.Value.key,p.Value.value,p.Value.tier);
-            if (lastRack!=me.Rack || game.RackCapacity!=b.RackCapacity)
+            foreach (var p in b.Letters) LetterBuffs.Set(p.Key, p.Value.key, p.Value.value, p.Value.tier);
+            if (lastRack != me.Rack || game.RackCapacity != b.RackCapacity)
             {
-                Call(game,"ReturnStaging");
+                GameBindings.GcReturnStaging(game);
                 var hand = new Rack(b.RackCapacity);
                 foreach (char c in me.Rack) hand.TryAdd(c);
-                Write(game,"_rack",hand);
+                GameBindings.GcRack(game) = hand;
                 lastRack = me.Rack;
             }
             SyncInventory(b);
             SyncStructures(b);
-            if(Read<object>(game,"_actionChrome") is BuildingActionChrome chrome && Read<Building>(chrome,"_bound"))
-                Call(chrome,"SyncTargetButtons");
+            var chrome = GameBindings.GcActionChrome(game);
+            if (chrome && GameBindings.ChromeBound(chrome))
+                GameBindings.ChromeSyncTarget(chrome);
             SyncEnemies(b);
             lastFrame = b;
             BindProgress(b);
@@ -130,39 +150,43 @@ public sealed partial class Plugin
         UnitDef d;
         if (item.BasicTower || item.BasicHarvester)
         {
-            d = (UnitDef)AccessTools.Method(typeof(GameController), "MakeStarter").Invoke(null,
-                new object[] { item.Word, item.BasicHarvester ? "HARVESTER" : "TOWER" });
+            d = GameBindings.GcMakeStarter(item.Word, item.BasicHarvester ? "HARVESTER" : "TOWER");
             if (item.BasicHarvester) d.harvestResources = new[] { "wood" };
         }
         else if (CursedWords.Contains(item.Word)) d = CursedWords.MakeDef(item.Word);
-        else if (UnitDatabase.TryGet(item.Word.ToLowerInvariant(), out var def)) d=def.ShallowClone();
-        else if (item.Word=="helpless civilian") d=new UnitDef { word=item.Word,kind="TOWER",health=1 };
+        else if (UnitDatabase.TryGet(item.Word.ToLowerInvariant(), out var def)) d = def.ShallowClone();
+        else if (item.Word == "helpless civilian") d = new UnitDef { word = item.Word, kind = "TOWER", health = 1 };
         else throw new InvalidOperationException("Unknown unit in shared level");
         // Mastery affects more than damage and health (e.g. harvesting
         // interval, range and armor). Recreate the same native bonuses.
         if (item.Mastered) WithMastery(new[] { item.Word }, () => WordMastery.Apply(d));
-        d.isStarter=item.Starter; d.mintedAtForm=item.Minted; d.blingAtForm=item.Bling;
-        d.mastered=item.Mastered; d.damage=item.Buffs[7]; d.health=item.Buffs[8];
-        if(!item.HasSnapshot) { d.letterSnapshot=null; return d; }
-        var buff=new LetterSnapshot { specials=item.Specials, entries=item.Entries.Select(e=>
-            new LetterEntry { letter=e.letter,key=e.key,value=e.value }).ToList() };
-        buff.damage=item.Buffs[0]; buff.range=item.Buffs[1]; buff.armor=item.Buffs[2];
-        buff.hp=item.Buffs[3]; buff.harvestAmt=item.Buffs[4]; buff.harvestReduce=item.Buffs[5]; buff.atkSpd=item.Buffs[6];
-        d.letterSnapshot=buff;
+        d.isStarter = item.Starter; d.mintedAtForm = item.Minted; d.blingAtForm = item.Bling;
+        d.mastered = item.Mastered; d.damage = item.Buffs[7]; d.health = item.Buffs[8];
+        if (!item.HasSnapshot) { d.letterSnapshot = null; return d; }
+        var buff = new LetterSnapshot {
+            specials = item.Specials,
+            entries = item.Entries.Select(e => new LetterEntry { letter = e.letter, key = e.key, value = e.value }).ToList()
+        };
+        buff.damage = item.Buffs[0]; buff.range = item.Buffs[1]; buff.armor = item.Buffs[2];
+        buff.hp = item.Buffs[3]; buff.harvestAmt = item.Buffs[4]; buff.harvestReduce = item.Buffs[5]; buff.atkSpd = item.Buffs[6];
+        d.letterSnapshot = buff;
         return d;
     }
 
     void SyncInventory(Board b)
     {
-        var inv=Read<List<UnitDef>>(game,"_inventory");
-        var pending=Read<UnitDef>(game,"_pending");
-        int pickup=-1;
-        if (pending!=null && !b.Hand.Any(i=>stock.TryGetValue(i.Id,out var d) && d==pending))
+        var inv = GameBindings.GcInventory(game);
+        var pending = GameBindings.GcPending(game);
+        var handIds = new HashSet<int>();
+        for (int i = 0; i < b.Hand.Count; i++) handIds.Add(b.Hand[i].Id);
+
+        int pickup = -1;
+        if (pending != null && (!ids.TryGetValue(pending, out int pendingId) || !handIds.Contains(pendingId)))
         {
-            Call(game,"ClearPending");
-            pending=null;
+            GameBindings.GcClearPending(game);
+            pending = null;
         }
-        foreach (int key in stock.Keys.Where(id=>!b.Hand.Any(i=>i.Id==id)).ToArray())
+        foreach (int key in stock.Keys.Where(id => !handIds.Contains(id)).ToArray())
         {
             ids.Remove(stock[key]);
             stock.Remove(key);
@@ -170,120 +194,156 @@ public sealed partial class Plugin
         inv.Clear();
         foreach (var i in b.Hand)
         {
-            if (!stock.TryGetValue(i.Id,out var d))
+            if (!stock.TryGetValue(i.Id, out var d))
             {
-                d=Restore(i);
-                stock[i.Id]=d;
-                ids[d]=i.Id;
-                if (autoPick!=null && string.Equals(autoPick,d.word,StringComparison.OrdinalIgnoreCase))
-                    pickup=inv.Count;
+                d = Restore(i);
+                stock[i.Id] = d;
+                ids[d] = i.Id;
+                if (autoPick != null && string.Equals(autoPick, d.word, StringComparison.OrdinalIgnoreCase))
+                    pickup = inv.Count;
             }
-            if (pending!=d) inv.Add(d);
+            if (pending != d) inv.Add(d);
         }
-        if (waiting<0)
+        if (waiting < 0)
         {
-            if (pickup>=0 && !game.PlacingOrMoving && !WaveState.Combat) Call(game,"PickUp",pickup);
-            autoPick=null;
+            if (pickup >= 0 && !game.PlacingOrMoving && !WaveState.Combat) Call(game, "PickUp", pickup);
+            autoPick = null;
         }
     }
 
     void SyncStructures(Board b)
     {
-        var grid=MapGrid.Active;
+        var grid = MapGrid.Active;
+        var nodesByCell = new Dictionary<int, ResourceNode>(ResourceNode.All.Count);
         foreach (var n in ResourceNode.All.ToArray())
         {
             if (!n) continue;
-            if (!b.Deposits.TryGetValue(CellKey(n.anchor),out int amount))
+            int cellKey = CellKey(n.anchor);
+            if (!b.Deposits.TryGetValue(cellKey, out int amount))
             {
                 n.gameObject.SetActive(false);
                 Destroy(n.gameObject);
             }
-            else if (n.amount!=amount) { n.amount=amount; Call(n,"RefreshLabel"); }
+            else
+            {
+                nodesByCell[cellKey] = n;
+                if (n.amount != amount)
+                {
+                    n.amount = amount;
+                    GameBindings.RnRefreshLabel(n);
+                }
+            }
         }
+
+        var buildingsById = new Dictionary<int, Structure>(b.Buildings.Count);
+        for (int i = 0; i < b.Buildings.Count; i++)
+            buildingsById[b.Buildings[i].Id] = b.Buildings[i];
+
+        bool layoutChanged = false;
         foreach (int key in replicas.Keys.ToArray())
         {
-            var old=replicas[key];
-            var t=b.Buildings.Find(v=>v.Id==key);
-            if (old && t!=null && signatures[key]==Signature(t)) continue;
+            var old = replicas[key];
+            if (old && buildingsById.TryGetValue(key, out var t) && signatures[key] == Signature(t)) continue;
             if (old)
             {
-                if (Read<Building>(game,"_moving")==old) Call(game,"CancelMoveToOrigin");
-                Call(old,"Vacate");
+                if (GameBindings.GcMoving(game) == old) GameBindings.GcCancelMove(game);
+                GameBindings.BldVacate(old);
                 old.gameObject.SetActive(false);
                 Destroy(old.gameObject);
-                owners.Remove(old); inspected.Remove(old);
+                owners.Remove(old);
+                replicaIds.Remove(old);
+                inspected.Remove(old);
             }
-            replicas.Remove(key); signatures.Remove(key);
+            replicas.Remove(key);
+            signatures.Remove(key);
+            layoutChanged = true;
         }
-        var root=Read<Transform>(game,"_buildingRoot");
+
+        var root = GameBindings.GcBuildingRoot(game);
         foreach (var s in b.Buildings)
         {
-            var cell=new Vector2Int(s.X,s.Y);
-            if (!grid.FootprintInBounds(cell,s.Size) || s.Size==0) throw new InvalidOperationException("Map layouts differ.");
-            if (!replicas.TryGetValue(s.Id,out var t))
+            var cell = new Vector2Int(s.X, s.Y);
+            if (!grid.FootprintInBounds(cell, s.Size) || s.Size == 0) throw new InvalidOperationException("Map layouts differ.");
+            if (!replicas.TryGetValue(s.Id, out var t))
             {
-                t=Building.Place(Restore(s.Item),grid,cell,s.Size,root,s.Civilian);
-                replicas[s.Id]=t;
-                owners[t]=s.Owner;
-                signatures[s.Id]=Signature(s);
-                Write(t,"<HasSlotUpgrade>k__BackingField",s.ExtraSlot);
+                t = Building.Place(Restore(s.Item), grid, cell, s.Size, root, s.Civilian);
+                replicas[s.Id] = t;
+                replicaIds[t] = s.Id;
+                owners[t] = s.Owner;
+                signatures[s.Id] = Signature(s);
+                GameBindings.BldHasSlotUpgrade(t) = s.ExtraSlot;
                 foreach (var m in s.Mods)
                 {
-                    var mod=Restore(m);
-                    if(!t.TryAttach(mod,true)) throw new InvalidOperationException("Modifier replication failed");
-                    if(!m.Semantic) mod.semanticHost=null;
+                    var mod = Restore(m);
+                    if (!t.TryAttach(mod, true)) throw new InvalidOperationException("Modifier replication failed");
+                    if (!m.Semantic) mod.semanticHost = null;
                 }
-                if(s.ExtraSlot) Call(t,"RefreshBonusIcon");
+                if (s.ExtraSlot) Call(t, "RefreshBonusIcon");
+                layoutChanged = true;
             }
-            else if (t.Anchor!=cell && Read<Building>(game,"_moving")!=t)
+            else if (t.Anchor != cell && GameBindings.GcMoving(game) != t)
             {
                 t.BeginMove();
                 t.MoveTo(cell);
+                layoutChanged = true;
             }
-            Write(t,"<Locked>k__BackingField",s.Locked);
-            Write(t,"_modsThisPrep",s.Removable);
-            ApplyTower(t,s);
-            if (t.Health!=s.Health || t.MaxHealth!=s.Max)
+            GameBindings.BldLocked(t) = s.Locked;
+            GameBindings.BldModsThisPrep(t) = s.Removable;
+            ApplyTower(t, s, nodesByCell);
+            if (t.Health != s.Health || t.MaxHealth != s.Max)
             {
-                Write(t,"<Health>k__BackingField",s.Health);
-                Write(t,"<MaxHealth>k__BackingField",s.Max);
-                Call(t,"UpdateHealthBar");
+                GameBindings.BldHealth(t) = s.Health;
+                GameBindings.BldMaxHealth(t) = s.Max;
+                GameBindings.BldUpdateHealthBar(t);
             }
         }
-        replicas.TryGetValue(topId,out var top);
-        AccessTools.Field(typeof(Relics),"<LastRoundTop>k__BackingField").SetValue(null,top);
-        MetaWords.Recompute();
+        replicas.TryGetValue(topId, out var top);
+        GameBindings.Field(typeof(Relics), "<LastRoundTop>k__BackingField").SetValue(null, top);
+        if (layoutChanged) MetaWords.Recompute();
     }
 
-    static string Signature(Structure t) => t.Item.Id + "/" + t.ExtraSlot + "/" + string.Join(",",t.Mods.Select(m=>m.Id));
+    static string Signature(Structure t) => t.Item.Id + "/" + t.ExtraSlot + "/" + string.Join(",", t.Mods.Select(m => m.Id));
 
     void SyncEnemies(Board b)
     {
-        var current = new HashSet<int>(b.Enemies.Select(e=>e.Id));
-        foreach (int key in actors.Keys.Where(k=>!current.Contains(k)).ToArray())
+        var current = new HashSet<int>();
+        for (int i = 0; i < b.Enemies.Count; i++) current.Add(b.Enemies[i].Id);
+        foreach (int key in actors.Keys.Where(k => !current.Contains(k)).ToArray())
         {
-            var old=actors[key];
+            var old = actors[key];
             if (old) { old.gameObject.SetActive(false); Destroy(old.gameObject); }
             actors.Remove(key);
+            enemyMotion.Remove(key);
         }
-        var root=Read<Transform>(waves,"_root");
+        var root = GameBindings.WmRoot(waves);
+        float now = Time.unscaledTime;
         foreach (var m in b.Enemies)
         {
-            var pos=new Vector3(m.X,m.Y,0);
-            if (!actors.TryGetValue(m.Id,out var e) || !e)
+            var pos = new Vector3(m.X, m.Y, 0);
+            bool existed = actors.TryGetValue(m.Id, out var e) && e;
+            if (!existed)
             {
-                e=Enemy.Spawn(pos,waves.Stats,(Enemy.EnemyType)m.Kind,root,1f,0f);
-                actors[m.Id]=e;
+                e = Enemy.Spawn(pos, waves.Stats, (Enemy.EnemyType)m.Kind, root, 1f, 0f);
+                actors[m.Id] = e;
+                enemyMotion[m.Id] = (pos, pos, now);
             }
-            e.transform.position=pos;
-            Write(e,"_health",m.Health);
-            Write(e,"_maxHealth",m.Max);
-            ApplyEnemy(e,m.Effects);
-            Call(e,"UpdateHealthBar");
+            else if ((pos - e.transform.position).sqrMagnitude > 25f)
+            {
+                e.transform.position = pos;
+                enemyMotion[m.Id] = (pos, pos, now);
+            }
+            else
+            {
+                enemyMotion[m.Id] = (e.transform.position, pos, now);
+            }
+            GameBindings.EnmHealth(e) = m.Health;
+            GameBindings.EnmMaxHealth(e) = m.Max;
+            ApplyEnemy(e, m.Effects);
+            GameBindings.EnmUpdateHealthBar(e);
         }
-        var fx=Read<Transform>(game,"_fxRoot");
-        foreach(var s in b.Shots)
-            if (actors.TryGetValue(s.Target,out var target) && target)
-                Projectile.SpawnTracking(new Vector3(s.X,s.Y,0),target,fx,_=>{},(ShotStyle)s.Style,s.Scale,default);
+        var fx = GameBindings.GcFxRoot(game);
+        foreach (var s in b.Shots)
+            if (actors.TryGetValue(s.Target, out var target) && target)
+                Projectile.SpawnTracking(new Vector3(s.X, s.Y, 0), target, fx, _ => { }, (ShotStyle)s.Style, s.Scale, default);
     }
 }

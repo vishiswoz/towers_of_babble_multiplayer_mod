@@ -116,7 +116,7 @@ internal sealed class Board
         return v;
     }
 
-    public string Encode(IEnumerable<ItemState> personal)
+    public byte[] EncodeShared()
     {
         using var stream = new MemoryStream();
         using var w = new BinaryWriter(stream, Encoding.UTF8, true);
@@ -124,9 +124,7 @@ internal sealed class Board
         w.Write(Wood); w.Write(Ore); w.Write(Crystal);
         w.Write(RackUpgrades); w.Write(HarvestUpgrades); w.Write(CrystalUpgrades);
         w.Write(Reroll);
-        w.Write(CombatTime); w.Write(Duration); w.Write(Choice); Block(w,Team);
-        foreach (var item in personal) { w.Write(true); item.Write(w); }
-        w.Write(false);
+        w.Write(CombatTime); w.Write(Duration); w.Write(Choice); Block(w, Team);
         w.Write(Letters.Count);
         foreach (var pair in Letters)
         {
@@ -139,22 +137,35 @@ internal sealed class Board
         {
             w.Write(t.Id); w.Write(t.Owner); w.Write(t.X); w.Write(t.Y); w.Write(t.Size);
             w.Write(t.Health); w.Write(t.Max); w.Write(t.Civilian); w.Write(t.Locked); w.Write(t.ExtraSlot); w.Write(t.Removable);
-            Block(w,t.Effects); WriteStats(w,t.Specials); t.Item.Write(w); w.Write(t.Mods.Count);
+            Block(w, t.Effects); WriteStats(w, t.Specials); t.Item.Write(w); w.Write(t.Mods.Count);
             foreach (var mod in t.Mods) mod.Write(w);
         }
         w.Write(Shots.Count);
-        foreach(var s in Shots)
+        foreach (var s in Shots)
         {
             w.Write(s.Target); w.Write(s.Style); w.Write(s.X); w.Write(s.Y); w.Write(s.Scale);
         }
         w.Write(Enemies.Count);
         foreach (var e in Enemies)
         {
-            w.Write(e.Id); w.Write(e.Kind); w.Write(e.X); w.Write(e.Y); w.Write(e.Health); w.Write(e.Max); Block(w,e.Effects);
+            w.Write(e.Id); w.Write(e.Kind); w.Write(e.X); w.Write(e.Y); w.Write(e.Health); w.Write(e.Max); Block(w, e.Effects);
         }
         w.Flush();
-        return Convert.ToBase64String(stream.ToArray());
+        return stream.ToArray();
     }
+
+    public static string EncodeForGuest(byte[] shared, IEnumerable<ItemState> personal)
+    {
+        using var stream = new MemoryStream(shared.Length + 256);
+        using var w = new BinaryWriter(stream, Encoding.UTF8, true);
+        w.Write(shared, 0, shared.Length);
+        foreach (var item in personal) { w.Write(true); item.Write(w); }
+        w.Write(false);
+        w.Flush();
+        return Convert.ToBase64String(stream.GetBuffer(), 0, (int)stream.Length);
+    }
+
+    public string Encode(IEnumerable<ItemState> personal) => EncodeForGuest(EncodeShared(), personal);
 
     internal static void WriteStats(BinaryWriter w, Dictionary<string,float> stats)
     {
@@ -195,12 +206,7 @@ internal sealed class Board
             RackCapacity = Count(r, 45), Wood = r.ReadInt32(), Ore = r.ReadInt32(), Crystal = r.ReadInt32(),
             RackUpgrades = r.ReadInt32(), HarvestUpgrades = r.ReadInt32(), CrystalUpgrades = r.ReadInt32(),
             Reroll=r.ReadInt32(), CombatTime = Number(r), Duration = Number(r), Choice=r.ReadString(), Team=Block(r,524288) };
-        if (b.Choice.Length>512) throw new InvalidDataException();
-        while (r.ReadBoolean())
-        {
-            if (b.Hand.Count >= 1024) throw new InvalidDataException();
-            b.Hand.Add(ItemState.Read(r));
-        }
+        if (b.Players < 1 || b.Choice.Length>512) throw new InvalidDataException();
         for (int k = Count(r,26); k > 0; k--)
             b.Letters.Add(r.ReadChar(), (r.ReadString(), Number(r),r.ReadInt32()));
         for (int k = Count(r,1024); k > 0; k--) b.Deposits.Add(r.ReadInt32(),r.ReadInt32());
@@ -217,6 +223,11 @@ internal sealed class Board
         for (int k = Count(r,16384); k > 0; k--)
             b.Enemies.Add(new Mob { Id = r.ReadInt32(), Kind = r.ReadInt32(), X = Number(r), Y = Number(r),
                 Health = Number(r), Max = Number(r), Effects=Block(r) });
+        while (r.ReadBoolean())
+        {
+            if (b.Hand.Count >= 1024) throw new InvalidDataException();
+            b.Hand.Add(ItemState.Read(r));
+        }
         if (stream.Position != stream.Length) throw new InvalidDataException();
         return b;
     }

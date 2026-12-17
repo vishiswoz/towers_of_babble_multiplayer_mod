@@ -34,7 +34,7 @@ public sealed partial class Plugin
     void PatchProgress()
     {
         void After(Type t,string method,string handler) =>
-            patches.Patch(AccessTools.Method(t,method),postfix:new HarmonyMethod(typeof(Plugin),handler));
+            GameBindings.TryPatch(patches, Logger, AccessTools.Method(t,method),postfix:new HarmonyMethod(typeof(Plugin),handler));
         After(typeof(KnownWords),"Add",nameof(TrackDiscovery));
         After(typeof(PlayerRank),"RecordKill",nameof(TrackKill));
         After(typeof(PlayerRank),"RecordEndlessWaves",nameof(TrackEndless));
@@ -222,7 +222,7 @@ public sealed partial class Plugin
         }
 
         static List<string> TeamLoadout(RunAwards a) => a.Loadout
-            .Where(w=>UnitDatabase.TryGet(w.ToLowerInvariant(),out _)).ToList();
+            .Where(w => UnitDatabase.TryGet(w.ToLowerInvariant(), out _) || CursedWords.Contains(w.ToLowerInvariant())).ToList();
 
         public void Clear(RunAwards a)
         {

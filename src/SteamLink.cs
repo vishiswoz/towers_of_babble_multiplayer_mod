@@ -81,6 +81,7 @@ internal sealed class SteamChannel : IChannel
     readonly IntPtr[] messages=new IntPtr[16];
     readonly SteamWire wire;
     readonly bool guest;
+    readonly byte[] receiveBuf = new byte[SteamWire.Chunk + 1];
     public ulong Account { get; }
     public SteamChannel(HSteamNetConnection socket,ulong account,bool guest)
     {
@@ -129,22 +130,27 @@ internal sealed class SteamChannel : IChannel
 
     public void Receive(Action<string> handle)
     {
-        int n=Net.ReceiveMessagesOnConnection(socket,messages,messages.Length);
-        if(n<0) throw new IOException("Steam receive failed.");
-        try
+        int maxLen = (guest ? SteamWire.Chunk : 1024) + 1;
+        for (int batch = 0; batch < 8; batch++)
         {
-            for(int i=0;i<n;i++)
+            int n = Net.ReceiveMessagesOnConnection(socket, messages, messages.Length);
+            if (n < 0) throw new IOException("Steam receive failed.");
+            if (n == 0) break;
+            try
             {
-                var msg=SteamNetworkingMessage_t.FromIntPtr(messages[i]);
-                if(msg.m_cbSize<2 || msg.m_cbSize>(guest?SteamWire.Chunk:1024)+1) throw new InvalidDataException();
-                var data=new byte[msg.m_cbSize];
-                Marshal.Copy(msg.m_pData,data,0,data.Length);
-                wire.Accept(data,handle);
+                for (int i = 0; i < n; i++)
+                {
+                    var msg = SteamNetworkingMessage_t.FromIntPtr(messages[i]);
+                    if (msg.m_cbSize < 2 || msg.m_cbSize > maxLen) throw new InvalidDataException();
+                    Marshal.Copy(msg.m_pData, receiveBuf, 0, msg.m_cbSize);
+                    wire.Accept(receiveBuf, 0, msg.m_cbSize, handle);
+                }
             }
-        }
-        finally
-        {
-            for(int i=0;i<n;i++) SteamNetworkingMessage_t.Release(messages[i]);
+            finally
+            {
+                for (int i = 0; i < n; i++) SteamNetworkingMessage_t.Release(messages[i]);
+            }
+            if (n < messages.Length) break;
         }
     }
     public void Dispose()=>Net.CloseConnection(socket,1000,"Room closed",false);

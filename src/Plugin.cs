@@ -13,20 +13,20 @@ using UnityEngine;
 
 namespace SharedKingdom;
 
-[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.7.1")]
+[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.8.0")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     static Plugin instance;
     readonly Harmony patches = new Harmony("sharedkingdom.coop");
     Lan lan;
-    readonly string lanIdentity=Guid.NewGuid().ToString("N");
+    readonly string lanIdentity = Guid.NewGuid().ToString("N");
     TeamPrices prices;
     GameController pricedLevel;
     WaveManager waves;
     GameController game;
     bool visible;
     string address = "127.0.0.1", pin = "", status = "";
-    float next;
+    float nextBroadcast;
     Rect panel = new Rect(0, 52, 360, 440);
     bool positioned;
     GUIStyle launcher;
@@ -36,6 +36,7 @@ public sealed partial class Plugin : BaseUnityPlugin
 
     static void LocateCard(VoidScreenUI __instance)
     {
+        if (!instance) return;
         instance.card = AccessTools.Method(typeof(VoidScreenUI), "CardRoot")?.Invoke(__instance, null) as RectTransform;
         if (instance.card) instance.canvas = instance.card.GetComponentInParent<Canvas>();
     }
@@ -60,26 +61,26 @@ public sealed partial class Plugin : BaseUnityPlugin
         PatchCoop();
         PatchProgress();
         PatchTeamPlay();
-        patches.Patch(AccessTools.Method(typeof(VoidScreenUI), "Start"),
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(VoidScreenUI), "Start"),
             postfix: new HarmonyMethod(typeof(Plugin), nameof(LocateCard)));
-        patches.Patch(AccessTools.Method(typeof(WaveManager), "StartWave"),
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(WaveManager), "StartWave"),
             prefix: new HarmonyMethod(typeof(Plugin), nameof(AllowWave)));
-        patches.Patch(AccessTools.Method(typeof(GameController), "Awake"),
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(GameController), "Awake"),
             prefix: new HarmonyMethod(typeof(Plugin), nameof(LockPrices)));
         var pricePatch = new HarmonyMethod(typeof(Plugin), nameof(ScalePrice));
         foreach (var method in new[] { "UpgradeCost", "HarvestUpgCost", "OreBuffCost",
             "CrystalBuffCost", "get_HintCost", "get_RackRerollCost" })
-            patches.Patch(AccessTools.Method(typeof(GameController), method), postfix: pricePatch);
-        patches.Patch(AccessTools.Method(typeof(Relics), "get_NextBuyCost"), postfix: pricePatch);
+            GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(GameController), method), postfix: pricePatch);
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(Relics), "get_NextBuyCost"), postfix: pricePatch);
         foreach (var method in new[] { "RerollRack", "get_CanRerollRack", "DrawRack" })
-            patches.Patch(AccessTools.Method(typeof(GameController), method),
+            GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(GameController), method),
                 transpiler: new HarmonyMethod(typeof(Plugin), nameof(ReadRerollPrice)));
     }
 
     static void LockPrices(GameController __instance)
     {
         var p = instance;
-        if (p.guestScene) return;
+        if (!p || p.guestScene) return;
         p.ResetWorld();
         p.hands.Clear();
         p.run++;
@@ -89,21 +90,23 @@ public sealed partial class Plugin : BaseUnityPlugin
             ? new TeamPrices(p.lan.Room.Seats.Count) : null;
         if (p.lan?.Hosting == true)
         {
-            if (p.prices?.Multiplier>1) p.StartAwards();
+            if (p.prices?.Multiplier > 1) p.StartAwards();
             p.lan.Room.Locked = LevelContext.InLevel;
             p.lan.Room.Reset();
         }
     }
 
-    static int ActivePlayers => instance && instance.guestScene ? instance.lan.Room.State?.Players ?? 1 :
-        instance && instance.pricedLevel && LevelContext.InLevel
-        ? instance.prices?.Multiplier ?? 1 : 1;
+    static int ActivePlayers => instance && instance.guestScene
+        ? (instance.lan?.Room.State?.Players ?? 1)
+        : instance && instance.pricedLevel && LevelContext.InLevel
+            ? (instance.prices?.Multiplier ?? 1) : 1;
 
     static int Price(int amount)
     {
         var p = instance;
-        if (p && p.guestScene) return new TeamPrices(ActivePlayers).Price(amount);
-        return ActivePlayers > 1
+        if (p && p.guestScene)
+            return amount <= 0 ? amount : (int)Math.Min(int.MaxValue, (long)amount * ActivePlayers);
+        return ActivePlayers > 1 && p?.prices != null
             ? p.prices.Price(amount) : amount;
     }
 
@@ -147,7 +150,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     void Observe(bool process = false)
     {
         ObserveLobby();
-        lan.Room.Locked = LevelContext.InLevel || (meta && Read<bool>(meta,"_launching"));
+        lan.Room.Locked = LevelContext.InLevel || (meta && Read<bool>(meta, "_launching"));
         if (!LevelContext.InLevel)
         {
             hands.Clear();
@@ -164,23 +167,35 @@ public sealed partial class Plugin : BaseUnityPlugin
             if (game && waves) lan.Room.Reset();
         }
         lan.Room.Outcome = waves && waves.GameOver ? (waves.Won ? "Victory on " : "Defeat on ") + LevelContext.SeedWord : "";
-        if(game && waves && lan.Room.Team?.Run==run && hands.Count>0)
+        if (game && waves && lan.Room.Team?.Run == run && hands.Count > 0)
             UpdateResults(lan.Room.Team);
-        if (!game || !waves || !game.RackReady || waves.GameOver)
+        if (!game || !waves || !game.RackReady)
         {
-            lan.Room.Observe(waves && waves.GameOver ? "" : LevelContext.SeedWord ?? "", 0, false, "");
+            lan.Room.Observe(LevelContext.SeedWord ?? "", 0, false, "");
+            return;
+        }
+        if (waves.GameOver)
+        {
+            // Keep Level populated while still in the level scene so guests stay on
+            // the victory screen in case the host clicks Continue Endless.
+            lan.Room.Observe(LevelContext.SeedWord ?? "", waves.DisplayWave, false, "");
+            if (process && hands.Count > 0) PublishBoard();
             return;
         }
         lan.Room.Observe(LevelContext.SeedWord ?? "", waves.DisplayWave, waves.InPrep,
             new string(game.RackTiles.ToArray()).ToUpperInvariant());
-        SyncGuests(process);
+        bool resolved = SyncGuests(process);
         if (process && hands.Count > 0)
         {
-            PublishBoard();
-            if(publishedRun != run)
+            ProcessTeamVote();
+            if (resolved || Time.realtimeSinceStartup >= nextBroadcast)
             {
-                publishedRun=run;
-                Logger.LogInfo($"Publishing {LevelContext.SeedWord} run {run} for {hands.Count} guests.");
+                PublishBoard();
+                if (publishedRun != run)
+                {
+                    publishedRun = run;
+                    Logger.LogInfo($"Publishing {LevelContext.SeedWord} run {run} for {hands.Count} guests.");
+                }
             }
         }
         var store = game.Store;
@@ -189,64 +204,118 @@ public sealed partial class Plugin : BaseUnityPlugin
 
     void Update()
     {
-        if (Time.realtimeSinceStartup < next) return;
-        next = Time.realtimeSinceStartup + .075f;
+        try { SteamUpdate(); }
+        catch (Exception error) { Logger.LogError("Steam update error: " + error); }
+
+        if (lan == null) return;
+
+        bool tickDue = Time.realtimeSinceStartup >= nextBroadcast;
         try
         {
-            SteamUpdate();
-            if(lan==null) return;
-            if (lan.Hosting) Observe(true);
-            else lan.Room.OnAwards = ReceiveAwards;
-            SamplePointer();
-            lan.Tick();
-            if(lan.Reconnecting) return;
-            if(lan.Rejoins!=observedRejoins)
+            if (lan.Hosting)
             {
-                observedRejoins=lan.Rejoins;
-                waiting=-1;
-                autoPick=null;
-                lastRack=null;
-                if(guestScene && game && lastFrame!=null)
-                {
-                    if(Read<Building>(game,"_moving")) Call(game,"CancelMoveToOrigin");
-                    Call(game,"ReturnPending");
-                    Call(game,"ReturnStaging");
-                }
-                Toast("Reconnected as P"+lan.Me);
-                if(receipt?.Cleared==true && confirmedPoints>0 && lan.Room.Awards?.Run==receipt.Run &&
-                    confirmedPoints==lan.Room.Awards.Points) lan.ConfirmSave(lan.Room.Awards);
+                Observe(true);
+                if (tickDue) nextBroadcast = Time.realtimeSinceStartup + .066f;
             }
-            if (!lan.Hosting && lan.Connected)
+            else
+            {
+                lan.Room.OnAwards = ReceiveAwards;
+                if (tickDue)
+                {
+                    SamplePointer();
+                    nextBroadcast = Time.realtimeSinceStartup + .066f;
+                }
+            }
+            lan.Tick();
+        }
+        catch (Exception error)
+        {
+            Logger.LogError(error);
+            Stop(error.Message);
+            return;
+        }
+
+        if (lan.Reconnecting) return;
+
+        if (waiting >= 0 && Time.realtimeSinceStartup - waitingSince > 2.5f)
+        {
+            waiting = -1;
+            waitingSince = 0;
+            Toast("Action timed out. Try again.");
+        }
+
+        if (lan.Rejoins != observedRejoins)
+        {
+            observedRejoins = lan.Rejoins;
+            waiting = -1;
+            waitingSince = 0;
+            autoPick = null;
+            lastRack = null;
+            if (guestScene && game && lastFrame != null)
+            {
+                if (GameBindings.GcMoving(game)) GameBindings.GcCancelMove(game);
+                GameBindings.GcReturnPending(game);
+                GameBindings.GcReturnStaging(game);
+            }
+            Toast("Reconnected as P" + lan.Me);
+            if (receipt?.Cleared == true && confirmedPoints > 0 && lan.Room.Awards?.Run == receipt.Run &&
+                confirmedPoints == lan.Room.Awards.Points) lan.ConfirmSave(lan.Room.Awards);
+        }
+
+        if (!lan.Hosting && lan.Connected)
+        {
+            try
             {
                 FollowPreview();
                 FollowHost();
+                InterpolateEnemies();
                 if (lan != null && lastFrame != null && (ackRun != lastFrame.Run || ackRejoin != lan.Rejoins))
                 {
-                    ackRun=lastFrame.Run;
-                    ackRejoin=lan.Rejoins;
+                    ackRun = lastFrame.Run;
+                    ackRejoin = lan.Rejoins;
                     lan.ConfirmLoaded(ackRun);
                     Logger.LogInfo($"P{lan.Me} applied {lan.Room.Level} run {ackRun}, inventory {lastFrame.Hand.Count}, rack {lan.Room.Seats[lan.Me].Rack.Length}.");
                 }
             }
+            catch (InvalidOperationException error)
+            {
+                Logger.LogError(error);
+                Stop(error.Message);
+            }
+            catch (Exception error)
+            {
+                Logger.LogError("Guest sync error: " + error);
+            }
         }
-        catch (Exception error) { Logger.LogError(error); Stop(error.Message); }
     }
 
     void Stop(string message)
     {
         if (!quitting && mirrored) ClosePreview();
-        mirrored=false;
-        ackRun=publishedRun=0;
+        mirrored = false;
+        ackRun = publishedRun = 0;
         if (guestScene && !quitting) ExitGuest();
         ResetWorld();
         lan?.Dispose();
         lan = null;
         receipt = null;
-        dismissedResults=0;
+        localProgress = null;
+        saveWarning = false;
+        confirmedPoints = 0;
+        submittingUntil = 0;
+        pickerSelection = 0;
+        topId = 0;
+        liveScore = 0;
+        changedRelics = false;
+        resetVote = false;
+        executingTeamVote = false;
+        actingPlayer = 1;
+        invitedIdentity = null;
+        dismissedResults = 0;
         cursorMotion.Clear();
-        observedRejoins=0;
-        friends=false;
-        inviteKey=null;
+        observedRejoins = 0;
+        friends = false;
+        inviteKey = null;
         hands.Clear();
         prices = null;
         status = message;
@@ -257,7 +326,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     bool quitting;
     void OnApplicationQuit()
     {
-        quitting=true;
+        quitting = true;
         DisposeInvites();
         Stop("");
     }
@@ -266,6 +335,8 @@ public sealed partial class Plugin : BaseUnityPlugin
     {
         DisposeInvites();
         Stop("");
+        if (cursorIcon) Destroy(cursorIcon);
+        cursorIcon = null;
         patches.UnpatchSelf();
         instance = null;
     }
@@ -282,9 +353,9 @@ public sealed partial class Plugin : BaseUnityPlugin
         GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1));
         try
         {
-            float w=Screen.width/scale,h=Screen.height/scale;
-            DrawTeam(w,h,scale);
-            DrawMenu(w,h);
+            float w = Screen.width / scale, h = Screen.height / scale;
+            DrawTeam(w, h, scale);
+            DrawMenu(w, h);
         }
         finally { GUI.matrix = previous; }
     }
@@ -293,19 +364,19 @@ public sealed partial class Plugin : BaseUnityPlugin
     {
         if (!visible)
         {
-            if(lan?.Reconnecting==true)
+            if (lan?.Reconnecting == true)
             {
-                GUI.Box(new Rect((width-400)/2,42,400,36),"Connection lost. Reconnecting…    F8 for options");
+                GUI.Box(new Rect((width - 400) / 2, 42, 400, 36), "Connection lost. Reconnecting…    F8 for options");
                 return;
             }
             if (LevelContext.InLevel)
             {
-                if (Guest && !string.IsNullOrEmpty(lastFrame?.Choice) && lan.Room.Team?.Choices.Length==0)
+                if (Guest && !string.IsNullOrEmpty(lastFrame?.Choice) && lan.Room.Team?.Choices.Length == 0)
                     GUI.Box(new Rect((width - 600) / 2, 82, 600, 32), lastFrame.Choice);
                 if (Time.unscaledTime < noticeUntil) GUI.Box(new Rect((width - 410) / 2, 42, 410, 32), notice);
                 return;
             }
-            if(lan?.Connected==true && lan.Room.Preview!="") DrawPickerStatus(width);
+            if (lan?.Connected == true && lan.Room.Preview != "") DrawPickerStatus(width);
             var label = lan == null ? "Multiplayer" : $"Room   {lan.Room.Seats.Count}/{Room.MaxPlayers}";
             if (!LevelContext.InLevel && card && !card.gameObject.activeInHierarchy) return;
             var rect = LauncherRect(width, height);
@@ -347,7 +418,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             {
                 GUILayout.Label("Shared Kingdom   /   2–" + Room.MaxPlayers + " players");
                 GUILayout.Label("Co-op updates each player's solo save.");
-                GUILayout.Label("The host uses normal online scoring.");
+                GUILayout.Label("Official online leaderboards are disabled in co-op.");
                 GUILayout.Label("Join before picking a word. Build together.", GUILayout.Width(320));
                 if (FirstTimeExperienceUI.Active && !FirstTimeExperienceUI.TutorialDone)
                 {
@@ -359,18 +430,18 @@ public sealed partial class Plugin : BaseUnityPlugin
                     GUILayout.Label("Return to the Librarian Card to host or join.");
                     return;
                 }
-                if(SticksAndStones.Net.SteamService.Ready)
+                if (SticksAndStones.Net.SteamService.Ready)
                 {
-                    if(GUILayout.Button("Host on Steam",GUILayout.Height(38)))
+                    if (GUILayout.Button("Host on Steam", GUILayout.Height(38)))
                     {
-                        OpenSteam(0,Guid.NewGuid().ToString("N"));
+                        OpenSteam(0, Guid.NewGuid().ToString("N"));
                         return;
                     }
                     GUILayout.Label("Accept a friend's Steam invite to join.");
                 }
                 else GUILayout.Label("Sign in to Steam to use invitations.");
-                if(GUILayout.Button(lanForm?"Hide LAN options":"LAN options")) lanForm=!lanForm;
-                if(!lanForm) return;
+                if (GUILayout.Button(lanForm ? "Hide LAN options" : "LAN options")) lanForm = !lanForm;
+                if (!lanForm) return;
                 if (GUILayout.Button("Host on LAN", GUILayout.Height(36)))
                 {
                     var bytes = new byte[4];
@@ -398,21 +469,21 @@ public sealed partial class Plugin : BaseUnityPlugin
                 return;
             }
             if (GUILayout.Button("Leave room")) { Stop(""); return; }
-            if(lan.Reconnecting)
+            if (lan.Reconnecting)
             {
                 GUILayout.Label("Connection lost. Retrying automatically…");
-                if(GUILayout.Button("Reconnect now")) lan.Retry(true);
+                if (GUILayout.Button("Reconnect now")) lan.Retry(true);
                 return;
             }
             if (lan.Me == 0) { GUILayout.Label("Connecting..."); return; }
 
             var room = lan.Room;
-            GUILayout.Label((lan.Hosting ? (lan.Steam?"Steam host":"Host   /   Code " + pin) : "Player " + lan.Me) +
+            GUILayout.Label((lan.Hosting ? (lan.Steam ? "Steam host" : "Host   /   Code " + pin) : "Player " + lan.Me) +
                 "     •     " + room.Seats.Count + "/" + Room.MaxPlayers);
-            if(lan.Hosting && lan.Steam)
+            if (lan.Hosting && lan.Steam)
             {
                 SteamInvites();
-                if(friends) return;
+                if (friends) return;
             }
             if (lan.Hosting)
                 GUILayout.Label(LevelContext.InLevel ? $"Prices {ActivePlayers}×    Ordinary enemies +{25 * (ActivePlayers - 1)}%" :
@@ -422,25 +493,33 @@ public sealed partial class Plugin : BaseUnityPlugin
                 room.Level + "   /   Wave " + room.Wave + (room.Prep ? "   Planning" : "   Combat"));
             if (room.Level != "") GUILayout.Label(room.Resources);
             var mine = room.Seats[lan.Me];
-            if(room.Level!="") GUILayout.Label("Your rack    " + mine.Rack, GUILayout.Width(320));
+            if (room.Level != "") GUILayout.Label("Your rack    " + mine.Rack, GUILayout.Width(320));
             foreach (var pair in room.Seats.OrderBy(k => k.Key))
             {
-                var seat=pair.Value;
-                var player="P"+pair.Key+(seat.Name=="" ? "" : "  "+seat.Name);
-                GUI.contentColor=PlayerColor(pair.Key);
-                if(!seat.Connected) GUILayout.Label(player+"   Disconnected · seat reserved");
-                else if(room.Preview!="" && pair.Key!=1)
+                var seat = pair.Value;
+                var player = "P" + pair.Key + (seat.Name == "" ? "" : "  " + seat.Name);
+                GUI.contentColor = PlayerColor(pair.Key);
+                if (!seat.Connected) GUILayout.Label(player + "   Disconnected · seat reserved");
+                else if (room.Preview != "" && pair.Key != 1)
                     GUILayout.Label(player + (seat.Picked ? "   Towers ready" : "   Choosing towers"));
-                else if(lan.Hosting && pair.Key!=1 && room.Awards?.Cleared==true && room.Awards.Points>0)
+                else if (lan.Hosting && pair.Key != 1 && room.Awards?.Cleared == true && room.Awards.Points > 0)
                 {
-                    bool saved=seat.SavedRun==room.Awards.Run && seat.SavedPoints==room.Awards.Points;
-                    GUILayout.Label(player+(saved?"   Solo save confirmed":"   Waiting for solo save"));
+                    bool saved = seat.SavedRun == room.Awards.Run && seat.SavedPoints == room.Awards.Points;
+                    GUILayout.Label(player + (saved ? "   Solo save confirmed" : "   Waiting for solo save"));
                 }
-                else if(lan.Hosting && pair.Key!=1 && room.Level!="")
-                    GUILayout.Label(player + (seat.LoadedRun!=run ? "   Loading…" : seat.Ready ? "   Ready" : "   In game") + "  " + seat.LastWord);
+                else if (lan.Hosting && pair.Key != 1 && room.Level != "")
+                    GUILayout.Label(player + (seat.LoadedRun != run ? "   Loading…" : seat.Ready ? "   Ready" : "   In game") + "  " + seat.LastWord);
                 else GUILayout.Label(player + (seat.Ready ? "   Ready   " : "   ") + seat.LastWord);
+
+                if (lan.Hosting && LevelContext.InLevel && !seat.Connected && pair.Key != 1 &&
+                    owners.Values.Contains(pair.Key))
+                {
+                    GUI.contentColor = Color.white;
+                    if (GUILayout.Button($"Take over P{pair.Key}'s buildings"))
+                        TakeOverBuildings(pair.Key);
+                }
             }
-            GUI.contentColor=Color.white;
+            GUI.contentColor = Color.white;
             if (!room.Prep) return;
             if (mine.Feedback != "") GUILayout.Label(mine.Feedback);
             bool ready = room.Seats[lan.Me].Ready;
@@ -453,5 +532,4 @@ public sealed partial class Plugin : BaseUnityPlugin
         }
         catch (Exception error) when (!(error is ExitGUIException)) { Stop(error.Message); }
     }
-
 }

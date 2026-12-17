@@ -25,7 +25,7 @@ public sealed partial class Plugin
     {
         foreach (string method in new[] { "OnText", "Submit", "PlayWord", "PlayMasteryGoal", "PlaySuggestion",
             "BackToVoid", "ClearLoadoutSlot", "ToggleLoadout", "StartLevel", "LaunchLevel" })
-            patches.Patch(AccessTools.Method(typeof(MetaController), method),
+            GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(MetaController), method),
                 prefix: new HarmonyMethod(typeof(Plugin), nameof(AllowLevelInput)));
     }
 
@@ -156,11 +156,12 @@ public sealed partial class Plugin
         string word=room.Preview.ToLowerInvariant();
         if(!mirrored || pickerSelection!=room.Selection || !meta.OnPreviewScreen || !string.Equals(meta.PreviewDef?.word,word,StringComparison.OrdinalIgnoreCase))
         {
-            if(!UnitDatabase.TryGet(word,out var def))
+            bool cursed = CursedWords.Contains(word);
+            if (!UnitDatabase.TryGet(word, out var def) && !cursed)
                 throw new InvalidOperationException("Host word unavailable. Check your game versions.");
             ClosePreview();
-            Write(meta,"_typed",room.Preview);
-            Write(meta,"_previewDef",CursedWords.Contains(word) ? CursedWords.MakePreviewDef(word) : def);
+            Write(meta, "_typed", room.Preview);
+            Write(meta, "_previewDef", cursed ? CursedWords.MakePreviewDef(word) : def);
             Write(meta,"_previewSeed",LevelContext.StableSeed(word));
             Call(meta,"BuildMapPreview");
             Call(meta,"ResetPicker");

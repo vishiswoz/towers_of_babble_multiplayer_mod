@@ -90,22 +90,21 @@ internal sealed class Room
     public bool Unanimous => Prep && Seats.Count >= 2 && Seats.Values.All(s => !s.Connected || (s.Ready && s.Pending == ""));
     int serial;
 
-    public int Join(string identity=null)
+    public int Join(string identity = null)
     {
-        if(!string.IsNullOrEmpty(identity))
-            foreach(var pair in Seats)
-                if(pair.Value.Identity==identity)
+        if (!string.IsNullOrEmpty(identity))
+            foreach (var pair in Seats)
+                if (pair.Value.Identity == identity)
                 {
-                    if(pair.Value.Connected) return 0;
-                    pair.Value.Connected=true;
-                    Reset();
+                    pair.Value.Connected = true;
+                    ResetSeat(pair.Key);
                     return pair.Key;
                 }
         if (Locked) return 0;
         for (int i = 2; i <= MaxPlayers; i++)
             if (!Seats.ContainsKey(i))
             {
-                Seats.Add(i, new Seat { Identity=identity });
+                Seats.Add(i, new Seat { Identity = identity });
                 Reset();
                 return i;
             }
@@ -114,11 +113,19 @@ internal sealed class Room
 
     public void Leave(int id)
     {
-        if(id<=1 || !Seats.TryGetValue(id,out var seat)) return;
+        if (id <= 1 || !Seats.TryGetValue(id, out var seat)) return;
         Team?.Remove(id);
-        if(!Locked) Seats.Remove(id);
-        else { seat.Connected=false; seat.LoadedRun=0; }
-        Reset();
+        if (!Locked) Seats.Remove(id);
+        else { seat.Connected = false; seat.LoadedRun = 0; }
+        ResetSeat(id);
+    }
+
+    public void ResetSeat(int id)
+    {
+        if (!Seats.TryGetValue(id, out var s)) return;
+        s.Revision = ++serial;
+        s.Ready = false;
+        s.Pending = s.LastWord = s.Feedback = "";
     }
 
     public void Reset()
@@ -259,8 +266,8 @@ internal sealed class Room
     public string Snapshot(int id)
     {
         var mine = Seats[id];
-        return string.Join("|", "SK8", id, mine.Revision, Level, Wave, Prep ? 1 : 0, mine.Rack,
-            string.Join(",", Seats.Select(k => Roster(k.Key,k.Value))),
+        return string.Join("|", "SK9", id, mine.Revision, Level, Wave, Prep ? 1 : 0, mine.Rack,
+            string.Join(",", Seats.Select(k => Roster(k.Key, k.Value))),
             mine.Pending, mine.Feedback, Level == "" ? "" : Resources, Level == "" ? "" : mine.Frame, Outcome, Awards?.Encode(mine.RunLoadout) ?? "",
             Session, Team?.Encode() ?? "", Selection, Preview);
     }
@@ -268,7 +275,7 @@ internal sealed class Room
     public int Read(string line)
     {
         var p = line.Split('|');
-        if (p.Length != 18 || p[0] != "SK8") throw new FormatException("Incompatible room");
+        if (p.Length != 18 || p[0] != "SK9") throw new FormatException("Incompatible room");
         if(!Guid.TryParseExact(p[14],"N",out _)) throw new FormatException("Invalid session");
         Session=p[14];
         Team=p[15]=="" ? null : TeamPlay.Decode(p[15]);

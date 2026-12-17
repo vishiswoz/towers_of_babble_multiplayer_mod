@@ -50,7 +50,7 @@ internal sealed class RunAwards
         for(int i=Board.Count(r,MaxWords);i>0;i--) a.Words.Add(Word(r));
         if(r.BaseStream.Position!=r.BaseStream.Length || a.Run==0 ||
             (!a.Cleared && (a.Major || a.Endless!=0 || a.Nodes!=0)) ||
-            a.Points!=(int)((long)a.ScoredWaves*(2+a.Nodes)+1)/2)
+            a.Points>(long)a.ScoredWaves*(2+a.Nodes+20)+100)
             throw new InvalidDataException("Invalid run progress");
         return a;
     }
