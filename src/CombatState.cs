@@ -21,11 +21,11 @@ public sealed partial class Plugin
     static readonly Fields enemyState = new Fields(typeof(Enemy),
         "_damage _speed _attackInterval _contactRange _atkTimer _armor _ranged _slowFactor _slowRawFrac _burnAccum " +
         "_speedBuffPct _armorBuff _rangeBuff _speedAuraPct _aoeWardBuff _faceGuardBuff _ccAuraResist _stunsTaken " +
-        "_ccResist _retreating _jokerTimer _inWater <IncomingDamage>k__BackingField _cursePct _shredAmount _shredOver _plagued _ledgered");
+        "_ccResist _retreating _jokerTimer _inWater <IncomingDamage>k__BackingField _cursePct _shredSum _shredOverSum _plagued _ledgered");
 
     static readonly string[] deadlineNames = {
         "_slowUntil", "_stunUntil", "_healBlockUntil", "_vulnUntil",
-        "_curseUntil", "_dazeUntil", "_shredUntil", "_retreatUntil"
+        "_curseUntil", "_dazeUntil", "_retreatUntil"
     };
     static readonly AccessTools.FieldRef<Enemy, float>[] deadlineRefs = CreateDeadlineRefs();
     static readonly Func<Enemy, IList> enemyDots = GameBindings.MakeGetter<Enemy, IList>("_dots");
@@ -41,10 +41,16 @@ public sealed partial class Plugin
 
     static AccessTools.FieldRef<Enemy, float>[] CreateDeadlineRefs()
     {
-        var refs = new AccessTools.FieldRef<Enemy, float>[deadlineNames.Length];
+        var refs = new List<AccessTools.FieldRef<Enemy, float>>(deadlineNames.Length);
         for (int i = 0; i < deadlineNames.Length; i++)
-            refs[i] = AccessTools.FieldRefAccess<Enemy, float>(deadlineNames[i]);
-        return refs;
+        {
+            string name = deadlineNames[i];
+            if (AccessTools.Field(typeof(Enemy), name) != null)
+                refs.Add(AccessTools.FieldRefAccess<Enemy, float>(name));
+            else
+                Debug.LogWarning($"[SharedKingdom] Missing Enemy deadline field: {name}");
+        }
+        return refs.ToArray();
     }
 
     static Plugin()

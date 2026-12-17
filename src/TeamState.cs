@@ -22,8 +22,14 @@ public sealed partial class Plugin
 
         public Fields(Type type, string names)
         {
-            var fields = names.Split(' ').Select(name => AccessTools.Field(type, name)
-                ?? throw new MissingFieldException(type.Name, name)).ToArray();
+            var fieldList = new List<FieldInfo>();
+            foreach (var name in names.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var fi = AccessTools.Field(type, name);
+                if (fi != null) fieldList.Add(fi);
+                else Debug.LogWarning($"[SharedKingdom] Missing field {type.Name}.{name}");
+            }
+            var fields = fieldList.ToArray();
 
             var dmSave = new DynamicMethod("Save_" + type.Name, typeof(void), new[] { typeof(BinaryWriter), typeof(object) }, typeof(Plugin).Module, true);
             var ilSave = dmSave.GetILGenerator();
