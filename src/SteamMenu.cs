@@ -76,7 +76,7 @@ public sealed partial class Plugin
                 if (lan == null)
                 {
                     visible = true;
-                    status = "Incompatible invitation. Update both players to Shared Kingdom 0.8.0.";
+                    status = "Incompatible invitation. Update both players to Shared Kingdom 0.8.1.";
                 }
             }
             return;
