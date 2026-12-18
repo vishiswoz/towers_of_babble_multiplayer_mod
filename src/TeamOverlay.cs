@@ -10,9 +10,15 @@ namespace SharedKingdom;
 
 public sealed partial class Plugin
 {
-    static readonly Color ink = new Color32(19, 26, 40, 246);
-    static readonly Color paper = new Color32(247, 243, 225, 255);
+    static readonly Color ink = new Color32(20, 26, 36, 245);
+    static readonly Color panelBorder = new Color32(72, 86, 108, 255);
+    static readonly Color paper = new Color32(243, 237, 208, 255); // Native Cream
     static readonly Color muted = new Color32(174, 191, 203, 255);
+    static readonly Color nativeOrange = new Color32(255, 142, 18, 255);
+    static readonly Color nativeOrangePressed = new Color32(217, 117, 7, 255);
+    static readonly Color nativeRed = new Color32(217, 46, 46, 255);
+    static readonly Color slateBtn = new Color32(38, 52, 72, 255);
+    static readonly Color slateBtnHover = new Color32(54, 74, 102, 255);
     static readonly float[] resultColumns = { 50, 55, 49, 49, 46, 92, 78 };
 
     static Color PlayerColor(int id) => id switch
@@ -82,11 +88,23 @@ public sealed partial class Plugin
         GUI.Label(rect, value, teamText);
     }
 
-    static void Plate(Rect r, Color edge)
+    static void Plate(Rect r, Color edge) => BorderedPlate(r, edge);
+
+    static void BorderedPlate(Rect r, Color accent)
     {
-        Fill(new Rect(r.x + 2, r.y + 3, r.width, r.height), new Color(0, 0, 0, .32f));
+        Fill(new Rect(r.x + 2, r.y + 3, r.width, r.height), new Color(0, 0, 0, .38f));
+        Fill(new Rect(r.x - 1, r.y - 1, r.width + 2, r.height + 2), panelBorder);
         Fill(r, ink);
-        Fill(new Rect(r.x, r.y, r.width, 3), edge);
+        Fill(new Rect(r.x, r.y, r.width, 3), accent);
+    }
+
+    bool ActionButton(Rect rect, string label, Color bg, Color hoverBg, Color textCol, int fontSize = 13)
+    {
+        bool hover = rect.Contains(Event.current.mousePosition);
+        Fill(new Rect(rect.x - 1, rect.y - 1, rect.width + 2, rect.height + 2), new Color(0, 0, 0, .35f));
+        Fill(rect, hover ? hoverBg : bg);
+        TextAt(rect, label, fontSize, textCol, TextAnchor.MiddleCenter);
+        return GUI.Button(rect, "", GUIStyle.none);
     }
 
     void DrawTeam(float width, float height, float scale)
@@ -107,59 +125,57 @@ public sealed partial class Plugin
         if (!visible && team.Title == "" && Event.current.type == EventType.Repaint && Camera.main && MapGrid.Active != null)
             DrawMarkers(team, Camera.main, MapGrid.Active, width, height, scale);
         if (!visible)
-            DrawTeamStrip();
+            DrawTeamStrip(width);
 
-        float topY = 10;
+        float topY = !visible ? 44 : 10;
         if (lan.Room.Prep && team.WaveTimer > 0)
         {
-            DrawWaveTimer(team, width);
-            topY = 110;
+            DrawWaveTimer(team, width, topY);
+            topY += 100;
         }
         bool slotActive = (lan.Hosting && game && GameBindings.GcQuestClaim(game) != null) ||
                           (Guest && lastFrame?.Choice == "Bonus modifier slot");
         if (slotActive)
         {
             DrawSlotBanner(width, topY);
-            topY += 46;
+            topY += 44;
         }
         DrawToasts(width, topY);
     }
 
-    void DrawTeamStrip()
+    void DrawTeamStrip(float width)
     {
         var seats = lan.Room.Seats.OrderBy(s => s.Key).ToArray();
         float chipW = 46;
-        float w = 14 + seats.Length * chipW + 44;
-        float x = 12, y = 10;
+        float w = 14 + seats.Length * chipW + 84;
+        float x = (width - w) / 2f, y = 8;
         stripBounds = new Rect(x, y, w, 30);
-        Plate(stripBounds, PlayerColor(lan.Me));
+        BorderedPlate(stripBounds, PlayerColor(lan.Me));
         float cx = x + 8;
         for (int i = 0; i < seats.Length; i++)
         {
             int id = seats[i].Key;
             var seat = seats[i].Value;
             Color col = seat.Connected ? PlayerColor(id) : muted;
-            string mark = !seat.Connected ? "○" : seat.Ready ? "✓" : "";
+            string mark = !seat.Connected ? "○" : seat.Ready ? " ✓" : "";
             var chip = new Rect(cx, y + 6, chipW - 4, 20);
-            Fill(chip, new Color(col.r, col.g, col.b, id == lan.Me ? .22f : .10f));
+            Fill(chip, new Color(col.r, col.g, col.b, id == lan.Me ? .24f : .10f));
             TextAt(chip, $"P{id}{mark}", 12, col, TextAnchor.MiddleCenter);
             cx += chipW;
         }
-        var btn = new Rect(x + w - 42, y + 6, 34, 20);
-        Fill(btn, new Color(1, 1, 1, btn.Contains(Event.current.mousePosition) ? .20f : .10f));
-        TextAt(btn, "F8", 11, paper, TextAnchor.MiddleCenter);
-        if (GUI.Button(btn, "", GUIStyle.none)) visible = true;
+        if (ActionButton(new Rect(x + w - 80, y + 5, 72, 21), "Room (F8)", slateBtn, slateBtnHover, paper, 11))
+            visible = true;
     }
 
     void DrawSlotBanner(float width, float y)
     {
-        float w = 470, h = 36;
+        float w = 480, h = 36;
         float x = (width - w) / 2f;
         var rect = new Rect(x, y, w, h);
-        Plate(rect, PlayerColor(1));
+        BorderedPlate(rect, nativeOrange);
         TextAt(new Rect(x + 12, y + 4, w - 24, h - 6),
             "Bonus Modifier Slot Ready — Click any eligible tower to grant +1 slot",
-            13, PlayerColor(1), TextAnchor.MiddleCenter);
+            13, paper, TextAnchor.MiddleCenter);
     }
 
     void DrawToasts(float width, float y)
@@ -170,27 +186,27 @@ public sealed partial class Plugin
         {
             var (text, until) = toasts[i];
             float alpha = Mathf.Clamp01((until - now) * 2f);
-            float w = Mathf.Clamp(text.Length * 8.2f + 36f, 240f, 480f);
+            float w = Mathf.Clamp(text.Length * 8.2f + 36f, 250f, 500f);
             var rect = new Rect((width - w) / 2f, y, w, 30);
             var saved = GUI.color;
             GUI.color = new Color(1, 1, 1, alpha);
-            Plate(rect, PlayerColor(lan.Me));
+            BorderedPlate(rect, PlayerColor(lan.Me));
             TextAt(new Rect(rect.x + 12, rect.y + 3, rect.width - 24, 25), text, 13, paper, TextAnchor.MiddleCenter);
             GUI.color = saved;
             y += 35;
         }
     }
 
-    void DrawWaveTimer(TeamPlay team, float width)
+    void DrawWaveTimer(TeamPlay team, float width, float y)
     {
-        float w = 390, h = 92;
-        float x = (width - w) / 2f, y = 10;
-        Color accent = team.WaveTimer <= 5 ? PlayerColor(3) : PlayerColor(team.WaveTimerBy > 0 ? team.WaveTimerBy : 1);
+        float w = 400, h = 92;
+        float x = (width - w) / 2f;
+        Color accent = team.WaveTimer <= 5 ? nativeRed : nativeOrange;
         timerBounds = new Rect(x, y, w, h);
-        Plate(timerBounds, accent);
+        BorderedPlate(timerBounds, accent);
 
-        string starter = team.WaveTimerBy > 0 ? $" (P{team.WaveTimerBy})" : "";
-        TextAt(new Rect(x + 14, y + 6, w - 28, 24), $"Wave starting in {team.WaveTimer}s{starter}", 16, accent, TextAnchor.MiddleCenter);
+        string starter = team.WaveTimerBy > 0 ? $" (started by P{team.WaveTimerBy})" : "";
+        TextAt(new Rect(x + 14, y + 6, w - 28, 24), $"Wave starting in {team.WaveTimer}s{starter}", 15, accent, TextAnchor.MiddleCenter);
 
         var connected = lan.Room.Seats.Where(s => s.Value.Connected).OrderBy(s => s.Key).ToArray();
         float slotW = (w - 28) / Math.Max(1, connected.Length);
@@ -199,23 +215,23 @@ public sealed partial class Plugin
             int id = connected[i].Key;
             bool ready = connected[i].Value.Ready;
             TextAt(new Rect(x + 14 + i * slotW, y + 32, slotW, 20),
-                $"P{id} {(ready ? "✓" : "…")}", 12, ready ? PlayerColor(id) : muted, TextAnchor.MiddleCenter);
+                $"P{id} {(ready ? "Ready" : "Waiting")}", 12, ready ? PlayerColor(id) : muted, TextAnchor.MiddleCenter);
         }
 
         bool amReady = lan.Room.Seats.TryGetValue(lan.Me, out var mine) && mine.Ready;
         if (!amReady)
         {
-            if (GUI.Button(new Rect(x + 16, y + 56, 172, 26), "Ready now"))
+            if (ActionButton(new Rect(x + 16, y + 56, 176, 26), "Ready now", nativeOrangePressed, nativeOrange, ink, 13))
             {
                 if (lan.Hosting) lan.Room.Seats[1].Ready = true;
                 else lan.Command("+");
             }
-            if (GUI.Button(new Rect(x + 202, y + 56, 172, 26), "Cancel timer"))
+            if (ActionButton(new Rect(x + 208, y + 56, 176, 26), "Cancel timer", new Color32(128, 36, 36, 255), nativeRed, paper, 13))
                 lan.CancelWave();
         }
         else
         {
-            if (GUI.Button(new Rect(x + 95, y + 56, 200, 26), "Cancel wave timer"))
+            if (ActionButton(new Rect(x + 95, y + 56, 210, 26), "Cancel wave timer", new Color32(128, 36, 36, 255), nativeRed, paper, 13))
                 lan.CancelWave();
         }
     }
@@ -292,7 +308,6 @@ public sealed partial class Plugin
         }
     }
 
-
     void DrawResults(TeamPlay team, float width, float height)
     {
         float x = width - 468, y = 60;
@@ -300,16 +315,16 @@ public sealed partial class Plugin
         {
             var toggle = new Rect(width - 182, y, 164, 32);
             resultsBounds = toggle;
-            if (GUI.Button(toggle, "Team results")) dismissedResults = 0;
+            if (ActionButton(toggle, "Team results", slateBtn, slateBtnHover, paper, 13)) dismissedResults = 0;
             return;
         }
         float h = 203 + team.Stats.Count * 37;
         y = Mathf.Clamp(y, 6, Mathf.Max(6, height - h - 8));
         Color accent = team.Won || team.Endless ? PlayerColor(1) : PlayerColor(3);
         resultsBounds = new Rect(x, y, 450, h);
-        Plate(resultsBounds, accent);
+        BorderedPlate(resultsBounds, accent);
         TextAt(new Rect(x + 16, y + 12, 350, 28), team.Level + "   /   " + (team.Endless ? "Endless complete" : team.Won ? "Victory" : "Defeat"), 20, accent);
-        if (GUI.Button(new Rect(x + 377, y + 11, 58, 26), "Hide")) dismissedResults = team.Run;
+        if (ActionButton(new Rect(x + 377, y + 11, 58, 26), "Hide", slateBtn, slateBtnHover, paper, 12)) dismissedResults = team.Run;
         TextAt(new Rect(x + 17, y + 43, 420, 22), $"{team.Wave} waves cleared     {team.Score:N0} rank points", 14, paper);
         TextAt(new Rect(x + 17, y + 70, 422, 20), $"Earned    {team.Wood:N0} wood    {team.Ore:N0} ore    {team.Crystal:N0} crystal", 12, muted);
         float top = y + 93;

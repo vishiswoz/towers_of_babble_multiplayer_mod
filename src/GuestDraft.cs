@@ -20,7 +20,7 @@ internal sealed class GuestDraft
 
     static readonly AccessTools.FieldRef<GameController, bool> gcCardCrystal = AccessTools.FieldRefAccess<GameController, bool>("_cardCrystal");
     static readonly AccessTools.FieldRef<GameController, float> gcCardBudget = AccessTools.FieldRefAccess<GameController, float>("_cardBudget");
-    static readonly AccessTools.FieldRef<GameController, System.Random> gcCardRng = AccessTools.FieldRefAccess<GameController, System.Random>("_cardRng");
+    static readonly FieldInfo gcCardRng = GameBindings.Field(typeof(GameController), "_cardRng");
     static readonly AccessTools.FieldRef<GameController, bool> gcQuestChoiceOpen = AccessTools.FieldRefAccess<GameController, bool>("_questChoiceOpen");
     static readonly AccessTools.FieldRef<GameController, Quests.Quest> gcQuestChoiceFor = AccessTools.FieldRefAccess<GameController, Quests.Quest>("_questChoiceFor");
     static readonly AccessTools.FieldRef<GameController, bool> gcQuestCardsOpen = AccessTools.FieldRefAccess<GameController, bool>("_questCardsOpen");
@@ -112,7 +112,7 @@ internal sealed class GuestDraft
         cardCrystal = gcCardCrystal(game);
         cardCount = GameBindings.GcCardCount(game);
         cardBudget = gcCardBudget(game);
-        cardRng = gcCardRng(game);
+        cardRng = (System.Random)gcCardRng.GetValue(null);
         CopyEnumArrayToInts(GameBindings.GcCardType(game), cardType);
         Array.Copy(GameBindings.GcCardValue(game), cardValue, 3);
         Array.Copy(gcCardLetter(game), cardLetter, 3);
@@ -143,7 +143,7 @@ internal sealed class GuestDraft
         gcCardCrystal(game) = cardCrystal;
         GameBindings.GcCardCount(game) = cardCount;
         gcCardBudget(game) = cardBudget;
-        gcCardRng(game) = cardRng;
+        gcCardRng.SetValue(null, cardRng);
         CopyIntsToEnumArray(cardType, GameBindings.GcCardType(game));
         Array.Copy(cardValue, GameBindings.GcCardValue(game), 3);
         Array.Copy(cardLetter, gcCardLetter(game), 3);

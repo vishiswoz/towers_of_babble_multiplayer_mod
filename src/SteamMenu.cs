@@ -111,11 +111,11 @@ public sealed partial class Plugin
 
     void SteamInvites()
     {
-        if (!SteamService.Ready) { GUILayout.Label("Waiting for Steam…"); return; }
+        if (!SteamService.Ready) { GUILayout.Label("Waiting for Steam…", winLabel); return; }
         string connect = SteamInvite.Format(SteamService.SteamId64, inviteKey);
-        if (!friends && SteamUtils.IsOverlayEnabled() && GUILayout.Button("Invite Steam friends", GUILayout.Height(34)))
+        if (!friends && SteamUtils.IsOverlayEnabled() && GUILayout.Button("Invite Steam friends", winPrimaryBtn, GUILayout.Height(34)))
             SteamFriends.ActivateGameOverlayInviteDialogConnectString(connect);
-        if (GUILayout.Button(friends ? "Back to room" : "Choose a Steam friend"))
+        if (GUILayout.Button(friends ? "Back to room" : "Choose a Steam friend", winBtn))
         {
             friends = !friends;
             refreshFriends = 0;
@@ -137,11 +137,11 @@ public sealed partial class Plugin
         friendScroll = GUILayout.BeginScrollView(friendScroll, GUILayout.Height(208));
         try
         {
-            if (onlineFriends.Count == 0) GUILayout.Label("No friends online.");
+            if (onlineFriends.Count == 0) GUILayout.Label("No friends online.", winLabel);
             for (int i = 0; i < onlineFriends.Count; i++)
             {
                 var (id, name) = onlineFriends[i];
-                if (!GUILayout.Button("Invite   " + name)) continue;
+                if (!GUILayout.Button("Invite   " + name, winBtn)) continue;
                 if (SteamFriends.InviteUserToGame(id, connect))
                 {
                     invitedIdentity = "steam:" + id.m_SteamID;

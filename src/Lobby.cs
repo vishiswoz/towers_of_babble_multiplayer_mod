@@ -79,22 +79,41 @@ public sealed partial class Plugin
 
     void DrawPickerStatus(float width)
     {
-        var room=lan.Room;
-        float x=(width-490)/2;
-        if(lan.Hosting)
+        var room = lan.Room;
+        float w = 520, x = (width - w) / 2f;
+        var box = new Rect(x, 8, w, 34);
+        if (lan.Hosting)
         {
-            int picked=room.Seats.Values.Count(s=>s.Picked);
-            GUI.Box(new Rect(x,8,490,30),room.CanLaunch ? "All teammates ready. Press Start to launch." :
-                $"Teammates ready   {picked}/{room.Seats.Count-1}    -    F8 Room");
+            int picked = room.Seats.Values.Count(s => s.Picked);
+            BorderedPlate(box, room.CanLaunch ? nativeOrange : PlayerColor(1));
+            string msg = room.CanLaunch
+                ? "All teammates ready — click Start to launch!"
+                : $"Waiting for guests to pick towers & click Start ({picked}/{room.Seats.Count - 1})";
+            TextAt(box, msg, 13, room.CanLaunch ? nativeOrange : paper, TextAnchor.MiddleCenter);
         }
-        else if(room.Seats[lan.Me].Picked)
+        else if (room.Seats[lan.Me].Picked)
         {
-            GUI.Box(new Rect(x,8,370,30),"Towers ready. Waiting for the host to start.");
-            if(GUI.Button(new Rect(x+372,8,118,30),"Edit towers")) lan.Pick(null);
+            var left = new Rect(x, 8, 392, 34);
+            BorderedPlate(left, PlayerColor(lan.Me));
+            TextAt(left, "Towers ready — waiting for host to press Start", 13, PlayerColor(lan.Me), TextAnchor.MiddleCenter);
+            if (ActionButton(new Rect(x + 398, 8, 122, 34), "Edit towers", slateBtn, slateBtnHover, paper, 13))
+                lan.Pick(null);
         }
-        else if(room.Seats[lan.Me].Feedback!="") GUI.Box(new Rect(x,8,490,30),room.Seats[lan.Me].Feedback);
-        else if(Time.realtimeSinceStartup<submittingUntil) GUI.Box(new Rect(x,8,490,30),"Confirming towers with the host…");
-        else GUI.Box(new Rect(x,8,490,30),"Choose your towers and press Start to ready up.    -    F8 Room");
+        else if (room.Seats[lan.Me].Feedback != "")
+        {
+            BorderedPlate(box, nativeRed);
+            TextAt(box, room.Seats[lan.Me].Feedback, 13, paper, TextAnchor.MiddleCenter);
+        }
+        else if (Time.realtimeSinceStartup < submittingUntil)
+        {
+            BorderedPlate(box, nativeOrange);
+            TextAt(box, "Confirming towers with the host…", 13, paper, TextAnchor.MiddleCenter);
+        }
+        else
+        {
+            BorderedPlate(box, nativeOrange);
+            TextAt(box, "Choose your towers and click Start to ready up", 13, paper, TextAnchor.MiddleCenter);
+        }
     }
 
     void ObserveLobby()

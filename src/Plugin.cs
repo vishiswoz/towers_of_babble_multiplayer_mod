@@ -29,12 +29,65 @@ public sealed partial class Plugin : BaseUnityPlugin
     float nextBroadcast;
     DateTime waveTimerEnd;
     int waveTimerBy;
-    Rect panel = new Rect(0, 52, 360, 440);
+    Rect panel = new Rect(0, 52, 380, 470);
     bool positioned;
-    GUIStyle launcher;
+    GUIStyle winFrame, winLabel, winBold, winBtn, winPrimaryBtn, winDangerBtn, winCallout;
+    readonly List<Texture2D> ownedTextures = new List<Texture2D>();
     RectTransform card;
     Canvas canvas;
     readonly Vector3[] corners = new Vector3[4];
+
+    Texture2D SolidTex(Color32 c)
+    {
+        var t = new Texture2D(1, 1, TextureFormat.RGBA32, false);
+        t.SetPixel(0, 0, c);
+        t.Apply();
+        ownedTextures.Add(t);
+        return t;
+    }
+
+    GUIStyle MakeBtnStyle(Color32 normal, Color32 hover, Color32 textCol)
+    {
+        var nTex = SolidTex(normal);
+        var hTex = SolidTex(hover);
+        return new GUIStyle(GUI.skin.button)
+        {
+            normal = { background = nTex, textColor = textCol },
+            hover = { background = hTex, textColor = textCol },
+            active = { background = hTex, textColor = textCol },
+            fontStyle = FontStyle.Bold,
+            fontSize = 13,
+            alignment = TextAnchor.MiddleCenter,
+            padding = new RectOffset(10, 10, 6, 6),
+            margin = new RectOffset(0, 0, 4, 4)
+        };
+    }
+
+    void EnsureWinStyles()
+    {
+        if (winFrame != null) return;
+        winFrame = new GUIStyle { padding = new RectOffset(16, 16, 36, 14) };
+        winLabel = new GUIStyle(GUI.skin.label)
+        {
+            fontSize = 13,
+            wordWrap = true,
+            normal = { textColor = paper },
+            margin = new RectOffset(0, 0, 2, 2)
+        };
+        winBold = new GUIStyle(winLabel) { fontStyle = FontStyle.Bold };
+        winBtn = MakeBtnStyle(slateBtn, slateBtnHover, paper);
+        winPrimaryBtn = MakeBtnStyle(nativeOrangePressed, nativeOrange, ink);
+        winDangerBtn = MakeBtnStyle(new Color32(128, 36, 36, 255), nativeRed, paper);
+        var calloutBg = SolidTex(new Color32(30, 42, 60, 255));
+        winCallout = new GUIStyle(winLabel)
+        {
+            normal = { background = calloutBg, textColor = nativeOrange },
+            fontStyle = FontStyle.Bold,
+            fontSize = 13,
+            padding = new RectOffset(10, 10, 8, 8),
+            margin = new RectOffset(0, 0, 4, 8)
+        };
+    }
 
     static void LocateCard(VoidScreenUI __instance)
     {
@@ -439,6 +492,9 @@ public sealed partial class Plugin : BaseUnityPlugin
         Stop("");
         if (cursorIcon) Destroy(cursorIcon);
         cursorIcon = null;
+        for (int i = 0; i < ownedTextures.Count; i++)
+            if (ownedTextures[i]) Destroy(ownedTextures[i]);
+        ownedTextures.Clear();
         patches.UnpatchSelf();
         instance = null;
     }
@@ -468,76 +524,92 @@ public sealed partial class Plugin : BaseUnityPlugin
         {
             if (lan?.Reconnecting == true)
             {
-                GUI.Box(new Rect((width - 400) / 2, 42, 400, 36), "Connection lost. Reconnecting…    F8 for options");
+                var box = new Rect((width - 420) / 2f, 46, 420, 36);
+                BorderedPlate(box, nativeRed);
+                TextAt(box, "Connection lost. Reconnecting…   (Press F8 for options)", 13, paper, TextAnchor.MiddleCenter);
                 return;
             }
             if (LevelContext.InLevel)
                 return;
             if (lan?.Connected == true && lan.Room.Preview != "") DrawPickerStatus(width);
-            var label = lan == null ? "Multiplayer" : $"Room   {lan.Room.Seats.Count}/{Room.MaxPlayers}";
+            var label = lan == null ? "Multiplayer" : $"Co-op Room   {lan.Room.Seats.Count}/{Room.MaxPlayers}";
             if (!LevelContext.InLevel && card && !card.gameObject.activeInHierarchy) return;
             var rect = LauncherRect(width, height);
-            if (launcher == null)
-                launcher = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 16, fontStyle = FontStyle.Bold };
-            var oldColor = GUI.color;
-            GUI.color = rect.Contains(Event.current.mousePosition)
-                ? new Color32(28, 91, 128, 255) : new Color32(21, 50, 80, 255);
-            GUI.DrawTexture(rect, Texture2D.whiteTexture);
-            GUI.color = oldColor;
-            if (GUI.Button(rect, label, launcher))
+            if (ActionButton(rect, label, nativeOrangePressed, nativeOrange, ink, 16))
                 visible = true;
             return;
         }
+        EnsureWinStyles();
         if (!positioned) { panel.x = (width - panel.width) / 2; positioned = true; }
         panel.x = Mathf.Clamp(panel.x, 0, Mathf.Max(0, width - panel.width));
         panel.y = Mathf.Clamp(panel.y, 0, Mathf.Max(0, height - panel.height));
-        panel = GUILayout.Window(4984400, panel, Draw, "Shared Kingdom");
+        panel = GUILayout.Window(4984400, panel, Draw, "", winFrame);
+    }
+
+    string NextStepHint()
+    {
+        if (lan == null) return "Host a room or accept a Steam invite.";
+        if (lan.Reconnecting) return "Connection lost — reconnecting…";
+        if (lan.Me == 0) return "Connecting to room…";
+        var room = lan.Room;
+        if (room.Level != "")
+            return room.Prep
+                ? "Build & spell together. Click Start Wave when ready."
+                : "Combat in progress!";
+        if (room.Preview != "")
+            return lan.Hosting
+                ? (room.CanLaunch ? "Everyone ready! Hide this panel and click Start." : "Waiting for guests to pick towers & click Start.")
+                : (room.Seats[lan.Me].Picked ? "Towers ready! Waiting for host to click Start." : "Hide this panel, pick towers, and click Start.");
+        return lan.Hosting
+            ? (room.HasPartner ? "Team connected! Click 'Hide & pick a word' below." : "Invite a friend below and wait for them to join.")
+            : "Connected! Waiting for the host to pick a word.";
     }
 
     void Draw(int window)
     {
-        Fill(new Rect(0, 0, panel.width, panel.height), ink);
-        Fill(new Rect(0, 0, panel.width, 3), PlayerColor(lan?.Me > 0 ? lan.Me : 1));
-        TextAt(new Rect(12, 5, 240, 22), "Shared Kingdom", 14, paper);
-        if (GUI.Button(new Rect(273, 5, 68, 20), lan == null ? "Close" : "Hide"))
+        Color accent = lan != null && lan.Me > 0 ? PlayerColor(lan.Me) : nativeOrange;
+        BorderedPlate(new Rect(0, 0, panel.width, panel.height), accent);
+        TextAt(new Rect(14, 7, 250, 22), "Shared Kingdom  •  Co-op", 14, paper);
+        if (ActionButton(new Rect(panel.width - 82, 6, 70, 22), lan == null ? "Close" : "Hide", slateBtn, slateBtnHover, paper, 12))
         {
             visible = false;
             return;
         }
-        GUI.DragWindow(new Rect(0, 0, 270, 24));
-        GUILayout.Space(10);
-        if (status.Length > 0) GUILayout.Label(status, GUILayout.Width(320));
+        GUI.DragWindow(new Rect(0, 0, panel.width - 88, 28));
+
+        GUILayout.Label("Next: " + NextStepHint(), winCallout);
+        if (status.Length > 0) GUILayout.Label(status, winBold);
         try
         {
             if (lan == null)
             {
-                GUILayout.Label("Shared Kingdom   /   2–" + Room.MaxPlayers + " players");
-                GUILayout.Label("Co-op updates each player's solo save.");
-                GUILayout.Label("Official online leaderboards are disabled in co-op.");
-                GUILayout.Label("Join before picking a word. Build together.", GUILayout.Width(320));
+                GUILayout.Label("2–" + Room.MaxPlayers + " player co-op · updates your local solo save.", winLabel);
+                GUILayout.Label("Official online leaderboards are disabled in co-op.", winLabel);
+                GUILayout.Space(6);
                 if (FirstTimeExperienceUI.Active && !FirstTimeExperienceUI.TutorialDone)
                 {
-                    GUILayout.Label("Finish or skip the tutorial before joining.");
+                    GUILayout.Label("Finish or skip the tutorial before joining.", winBold);
                     return;
                 }
                 if (LevelContext.InLevel)
                 {
-                    GUILayout.Label("Return to the Librarian Card to host or join.");
+                    GUILayout.Label("Return to the Librarian Card to host or join.", winBold);
                     return;
                 }
                 if (SticksAndStones.Net.SteamService.Ready)
                 {
-                    if (GUILayout.Button("Host on Steam", GUILayout.Height(38)))
+                    if (GUILayout.Button("Host on Steam", winPrimaryBtn, GUILayout.Height(38)))
                     {
                         OpenSteam(0, Guid.NewGuid().ToString("N"));
                         return;
                     }
-                    GUILayout.Label("Accept a friend's Steam invite to join.");
+                    GUILayout.Label("Friends can join via Steam invite from the Librarian Card.", winLabel);
                 }
-                else GUILayout.Label("Sign in to Steam to use invitations.");
-                if (GUILayout.Button(lanForm ? "Hide LAN options" : "LAN options")) lanForm = !lanForm;
+                else GUILayout.Label("Sign in to Steam to use invitations.", winBold);
+                GUILayout.Space(4);
+                if (GUILayout.Button(lanForm ? "Hide LAN options" : "LAN options", winBtn)) lanForm = !lanForm;
                 if (!lanForm) return;
-                if (GUILayout.Button("Host on LAN", GUILayout.Height(36)))
+                if (GUILayout.Button("Host on LAN", winBtn, GUILayout.Height(34)))
                 {
                     var bytes = new byte[4];
                     using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(bytes);
@@ -547,13 +619,13 @@ public sealed partial class Plugin : BaseUnityPlugin
                     status = "";
                     return;
                 }
-                GUILayout.Space(12);
-                GUILayout.Label("Host IPv4 address");
+                GUILayout.Space(8);
+                GUILayout.Label("Host IPv4 address", winLabel);
                 address = GUILayout.TextField(address, 15);
-                GUILayout.Label("Room code");
+                GUILayout.Label("Room code", winLabel);
                 pin = GUILayout.TextField(pin, 6);
                 GUI.enabled = pin.Length == 6 && address.Length > 0;
-                bool join = GUILayout.Button("Join as guest", GUILayout.Height(36));
+                bool join = GUILayout.Button("Join as guest", winPrimaryBtn, GUILayout.Height(34));
                 GUI.enabled = true;
                 if (join)
                 {
@@ -563,67 +635,83 @@ public sealed partial class Plugin : BaseUnityPlugin
                 }
                 return;
             }
-            if (GUILayout.Button("Leave room")) { Stop(""); return; }
             if (lan.Reconnecting)
             {
-                GUILayout.Label("Connection lost. Retrying automatically…");
-                if (GUILayout.Button("Reconnect now")) lan.Retry(true);
+                if (GUILayout.Button("Reconnect now", winPrimaryBtn, GUILayout.Height(34))) lan.Retry(true);
+                if (GUILayout.Button("Leave room", winDangerBtn)) { Stop(""); return; }
                 return;
             }
-            if (lan.Me == 0) { GUILayout.Label("Connecting..."); return; }
+            if (lan.Me == 0)
+            {
+                GUILayout.Label("Connecting…", winLabel);
+                if (GUILayout.Button("Leave room", winDangerBtn)) { Stop(""); return; }
+                return;
+            }
 
             var room = lan.Room;
-            GUILayout.Label((lan.Hosting ? (lan.Steam ? "Steam host" : "Host   /   Code " + pin) : "Player " + lan.Me) +
-                "     •     " + room.Seats.Count + "/" + Room.MaxPlayers);
+            GUILayout.Label((lan.Hosting ? (lan.Steam ? "Steam Host" : "LAN Host  •  Code " + pin) : "Guest P" + lan.Me) +
+                "     •     " + room.Seats.Count + "/" + Room.MaxPlayers + " players", winBold);
             if (lan.Hosting && lan.Steam)
             {
                 SteamInvites();
                 if (friends) return;
             }
+            if (lan.Hosting && room.Level == "" && room.Preview == "" && room.HasPartner)
+            {
+                if (GUILayout.Button("Hide & pick a word", winPrimaryBtn, GUILayout.Height(34)))
+                {
+                    visible = false;
+                    return;
+                }
+            }
             if (lan.Hosting)
-                GUILayout.Label(LevelContext.InLevel ? $"Prices {ActivePlayers}×    Ordinary enemies +{25 * (ActivePlayers - 1)}%" :
-                    $"Team prices at level start   {room.Seats.Count}×");
-            GUILayout.Label(room.Level == "" ? (room.Preview != "" ? room.Preview + "   /   Choosing loadout" :
-                lan.Hosting ? (room.HasPartner ? "Team connected. Hide this panel to choose a word." : "Waiting for a teammate to join.") : "Waiting for host level") :
-                room.Level + "   /   Wave " + room.Wave + (room.Prep ? "   Planning" : "   Combat"));
-            if (room.Level != "") GUILayout.Label(room.Resources);
+                GUILayout.Label(LevelContext.InLevel ? $"Prices {ActivePlayers}×   •   Ordinary enemies +{25 * (ActivePlayers - 1)}%" :
+                    $"Team prices at level start: {room.Seats.Count}×", winLabel);
+            GUILayout.Label(room.Level == "" ? (room.Preview != "" ? room.Preview + "  /  Choosing loadout" : "At Librarian Card") :
+                room.Level + "  /  Wave " + room.Wave + (room.Prep ? "  (Planning)" : "  (Combat)"), winLabel);
+            if (room.Level != "") GUILayout.Label(room.Resources, winBold);
             var mine = room.Seats[lan.Me];
-            if (room.Level != "") GUILayout.Label("Your rack    " + mine.Rack, GUILayout.Width(320));
+            if (room.Level != "") GUILayout.Label("Your rack:  " + mine.Rack, winLabel);
+            GUILayout.Space(4);
             foreach (var pair in room.Seats.OrderBy(k => k.Key))
             {
                 var seat = pair.Value;
                 var player = "P" + pair.Key + (seat.Name == "" ? "" : "  " + seat.Name);
                 GUI.contentColor = PlayerColor(pair.Key);
-                if (!seat.Connected) GUILayout.Label(player + "   Disconnected · seat reserved");
+                if (!seat.Connected) GUILayout.Label(player + "  —  Disconnected (seat reserved)", winBold);
                 else if (room.Preview != "" && pair.Key != 1)
-                    GUILayout.Label(player + (seat.Picked ? "   Towers ready" : "   Choosing towers"));
+                    GUILayout.Label(player + (seat.Picked ? "  —  Towers ready" : "  —  Choosing towers"), winBold);
                 else if (lan.Hosting && pair.Key != 1 && room.Awards?.Cleared == true && room.Awards.Points > 0)
                 {
                     bool saved = seat.SavedRun == room.Awards.Run && seat.SavedPoints == room.Awards.Points;
-                    GUILayout.Label(player + (saved ? "   Solo save confirmed" : "   Waiting for solo save"));
+                    GUILayout.Label(player + (saved ? "  —  Solo save confirmed" : "  —  Waiting for solo save"), winBold);
                 }
                 else if (lan.Hosting && pair.Key != 1 && room.Level != "")
-                    GUILayout.Label(player + (seat.LoadedRun != run ? "   Loading…" : seat.Ready ? "   Ready" : "   In game") + "  " + seat.LastWord);
-                else GUILayout.Label(player + (seat.Ready ? "   Ready   " : "   ") + seat.LastWord);
+                    GUILayout.Label(player + (seat.LoadedRun != run ? "  —  Loading…" : seat.Ready ? "  —  Ready" : "  —  In game") + "  " + seat.LastWord, winBold);
+                else GUILayout.Label(player + (seat.Ready ? "  —  Ready  " : "  ") + seat.LastWord, winBold);
 
                 if (lan.Hosting && LevelContext.InLevel && !seat.Connected && pair.Key != 1 &&
                     owners.Values.Contains(pair.Key))
                 {
                     GUI.contentColor = Color.white;
-                    if (GUILayout.Button($"Take over P{pair.Key}'s buildings"))
+                    if (GUILayout.Button($"Take over P{pair.Key}'s buildings", winBtn))
                         TakeOverBuildings(pair.Key);
                 }
             }
             GUI.contentColor = Color.white;
-            if (!room.Prep) return;
-            if (mine.Feedback != "") GUILayout.Label(mine.Feedback);
-            bool ready = room.Seats[lan.Me].Ready;
-            if (GUILayout.Button(ready ? "Withdraw ready vote" : "Ready up"))
+            GUILayout.Space(6);
+            if (room.Prep)
             {
-                lan.Command(ready ? "-" : "+");
-                status = "";
+                if (mine.Feedback != "") GUILayout.Label(mine.Feedback, winLabel);
+                bool ready = room.Seats[lan.Me].Ready;
+                if (GUILayout.Button(ready ? "Withdraw ready vote" : "Ready up", ready ? winBtn : winPrimaryBtn))
+                {
+                    lan.Command(ready ? "-" : "+");
+                    status = "";
+                }
+                if (room.Unanimous) GUILayout.Label("Everyone ready! Starting wave…", winBold);
             }
-            if (room.Unanimous) GUILayout.Label("Everyone ready. Host can start the wave.");
+            if (GUILayout.Button("Leave room", winDangerBtn)) { Stop(""); return; }
         }
         catch (Exception error) when (!(error is ExitGUIException)) { Stop(error.Message); }
     }
