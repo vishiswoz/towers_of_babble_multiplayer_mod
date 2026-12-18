@@ -105,6 +105,7 @@ internal static class GameBindings
     public static readonly AccessTools.FieldRef<GameController, bool> GcCardOpen = AccessTools.FieldRefAccess<GameController, bool>("_cardOpen");
     public static readonly AccessTools.FieldRef<GameController, int> GcCardCount = AccessTools.FieldRefAccess<GameController, int>("_cardCount");
     public static readonly AccessTools.FieldRef<GameController, bool> GcStartWithBasics = AccessTools.FieldRefAccess<GameController, bool>("startWithBasics");
+    public static readonly AccessTools.FieldRef<GameController, List<char>> GcStaging = AccessTools.FieldRefAccess<GameController, List<char>>("_staging");
 
     public static readonly AccessTools.FieldRef<WaveManager, int> WmWave = AccessTools.FieldRefAccess<WaveManager, int>("_wave");
     public static readonly AccessTools.FieldRef<WaveManager, float> WmCombatTimer = AccessTools.FieldRefAccess<WaveManager, float>("_combatTimer");
@@ -134,6 +135,7 @@ internal static class GameBindings
     public static readonly Action<GameController> GcReturnPending = MakeMethod<Action<GameController>>(typeof(GameController), "ReturnPending");
     public static readonly Action<GameController> GcClearPending = MakeMethod<Action<GameController>>(typeof(GameController), "ClearPending");
     public static readonly Action<GameController> GcReturnStaging = MakeMethod<Action<GameController>>(typeof(GameController), "ReturnStaging");
+    public static readonly Action<GameController, char> GcStageLetter = MakeMethod<Action<GameController, char>>(typeof(GameController), "StageLetter", typeof(char));
     public static readonly Action<GameController> GcCancelMove = MakeMethod<Action<GameController>>(typeof(GameController), "CancelMoveToOrigin");
     public static readonly Func<GameController, Vector2, bool> GcPointerOverHud = MakeMethod<Func<GameController, Vector2, bool>>(typeof(GameController), "IsPointerOverHud", typeof(Vector2));
     public static readonly Func<GameController, Vector2, Vector3> GcScreenToWorld = MakeMethod<Func<GameController, Vector2, Vector3>>(typeof(GameController), "ScreenToWorld", typeof(Vector2));

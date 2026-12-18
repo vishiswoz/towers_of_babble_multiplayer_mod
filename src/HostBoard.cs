@@ -280,13 +280,32 @@ public sealed partial class Plugin
             }
             hand.WithHand(game, () =>
             {
-                if (command == "!roll")
+                if (command == "!roll" || command.StartsWith("!roll,", StringComparison.Ordinal))
                 {
+                    string held = command.Length > 5 ? command.Substring(6) : "";
+                    if (held.Length > 0 && !Room.CanHold(hand.Tiles, held)) return;
+                    var rack = GameBindings.GcRack(game);
+                    var staged = GameBindings.GcStaging(game);
                     GameBindings.GcRerollCost(game) = guestRerollCost.TryGetValue(id, out int rc) ? rc : 0;
-                    if (!game.CanRerollRack) return;
-                    game.UIRerollRack();
-                    guestRerollCost[id] = GameBindings.GcRerollCost(game);
-                    ok = true;
+                    try
+                    {
+                        foreach (char c in held)
+                        {
+                            int idx = rack.IndexOf(c);
+                            if (idx < 0) return;
+                            staged.Add(rack.Tiles[idx]);
+                            rack.RemoveAt(idx);
+                        }
+                        if (!game.CanRerollRack) return;
+                        game.UIRerollRack();
+                        guestRerollCost[id] = GameBindings.GcRerollCost(game);
+                        ok = true;
+                    }
+                    finally
+                    {
+                        foreach (char c in staged) rack.TryAdd(c);
+                        staged.Clear();
+                    }
                 }
                 else if (BuildAction.Parse(command, out var action))
                     ok = ApplyAction(id, inventory, action, saved[2] as Building);

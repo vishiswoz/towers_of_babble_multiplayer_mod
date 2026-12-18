@@ -178,6 +178,18 @@ internal sealed class Room
         return true;
     }
 
+    public static bool CanHold(string rack, string held)
+    {
+        if (string.IsNullOrEmpty(held) || held.Length >= rack.Length || held.Length > 32) return false;
+        foreach (char c in held)
+        {
+            int index = rack.IndexOf(c);
+            if (c < 'A' || c > 'Z' || index < 0) return false;
+            rack = rack.Remove(index, 1);
+        }
+        return true;
+    }
+
     public void Command(int id, string message)
     {
         if(!Seats.TryGetValue(id,out var sender) || !sender.Connected) return;
@@ -261,6 +273,11 @@ internal sealed class Room
             cmd == "!buy_rack" || cmd == "!buy_harvest" || cmd == "!buy_ore" ||
             cmd == "!buy_crystal" || cmd == "!buy_relic" ||
             cmd == "!relic_reroll" || cmd == "!qc_global" || cmd == "!qc_slot") return true;
+        if (cmd.StartsWith("!roll,", StringComparison.Ordinal))
+        {
+            string held = cmd.Substring(6);
+            return held.Length >= 1 && held.Length <= 32 && held.All(c => c >= 'A' && c <= 'Z');
+        }
         foreach (var prefix in new[] { "!quest,", "!relic_pick,", "!card_pick,", "!card_reroll,",
             "!letter_pick,", "!letter_reroll,", "!qcard_pick,", "!qcard_reroll," })
         {

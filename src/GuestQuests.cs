@@ -117,18 +117,44 @@ internal sealed class GuestQuests
         while (quests.Count > count) quests.RemoveAt(quests.Count - 1);
         for (int i = 0; i < count; i++)
         {
-            if (i == quests.Count) quests.Add(new Quests.Quest());
-            var q = quests[i];
-            q.kind = (Quests.Kind)Board.Count(r, maxQuestKind);
-            q.major = r.ReadBoolean();
-            q.progress = r.ReadInt32();
-            q.target = r.ReadInt32();
-            q.letter = r.ReadChar();
-            q.word = r.ReadString();
-            q.variant = r.ReadInt32();
-            if (q.word.Length == 0) q.word = null;
-            q.rewardStat = (Quests.MinorStat)Board.Count(r, 3);
-            q.state = (Quests.State)Board.Count(r, 1);
+            var kind = (Quests.Kind)Board.Count(r, maxQuestKind);
+            bool major = r.ReadBoolean();
+            int progress = r.ReadInt32();
+            int target = r.ReadInt32();
+            char letter = r.ReadChar();
+            string word = r.ReadString();
+            int variant = r.ReadInt32();
+            if (word.Length == 0) word = null;
+            var rewardStat = (Quests.MinorStat)Board.Count(r, 3);
+            var state = (Quests.State)Board.Count(r, 1);
+
+            Quests.Quest q;
+            if (i == quests.Count)
+            {
+                q = new Quests.Quest();
+                quests.Add(q);
+            }
+            else
+            {
+                q = quests[i];
+                if (q.kind != kind || q.major != major || q.target != target ||
+                    q.letter != letter || q.word != word || q.variant != variant ||
+                    q.rewardStat != rewardStat)
+                {
+                    q = new Quests.Quest();
+                    quests[i] = q;
+                }
+            }
+
+            q.kind = kind;
+            q.major = major;
+            q.progress = progress;
+            q.target = target;
+            q.letter = letter;
+            q.word = word;
+            q.variant = variant;
+            q.rewardStat = rewardStat;
+            q.state = state;
         }
     }
 }

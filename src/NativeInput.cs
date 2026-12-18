@@ -378,7 +378,11 @@ public sealed partial class Plugin
     static bool Roll(GameController __instance)
     {
         if (!Guest) return true;
-        if (__instance.CanRerollRack && instance.SendAction("!roll")) GameBindings.GcReturnStaging(__instance);
+        if (!__instance.CanRerollRack) return false;
+        string held = new string(__instance.StagedLetters.ToArray()).ToUpperInvariant();
+        string cmd = held.Length > 0 ? "!roll," + held : "!roll";
+        if (instance.SendAction(cmd) && LevelMods.Active.RerollsIncludeStaged)
+            GameBindings.GcReturnStaging(__instance);
         return false;
     }
 

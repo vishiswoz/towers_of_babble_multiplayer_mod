@@ -140,11 +140,17 @@ public sealed partial class Plugin
             foreach (var p in b.Letters) LetterBuffs.Set(p.Key, p.Value.key, p.Value.value, p.Value.tier);
             if (lastRack != me.Rack || game.RackCapacity != b.RackCapacity)
             {
+                var held = room.Prep ? game.StagedLetters.ToArray() : Array.Empty<char>();
                 GameBindings.GcReturnStaging(game);
                 var hand = new Rack(b.RackCapacity);
                 foreach (char c in me.Rack) hand.TryAdd(c);
                 GameBindings.GcRack(game) = hand;
                 lastRack = me.Rack;
+                foreach (char c in held)
+                {
+                    char upper = char.ToUpperInvariant(c);
+                    if (hand.IndexOf(upper) >= 0) GameBindings.GcStageLetter(game, upper);
+                }
             }
             SyncInventory(b);
             SyncStructures(b);
