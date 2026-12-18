@@ -53,7 +53,7 @@ public sealed partial class Plugin
         GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(Building), "get_CanBeMoved"),
             postfix: new HarmonyMethod(typeof(Plugin), nameof(Owned)));
         Before(typeof(WaveManager), "UIStartWave", nameof(ReadyClick));
-        Before(typeof(WaveManager), "Update", nameof(Simulation));
+        Before(typeof(WaveManager), "Update", nameof(UpdateWaveVisuals));
         Before(typeof(WaveManager), "OnAbandonRun", nameof(Simulation));
         foreach (var m in new[] { "StartRun", "SubmitClear", "SubmitProgress", "RecordLoss", "CommunalContribute" })
             Before(typeof(LeaderboardClient), m, nameof(SuppressLeaderboard));
@@ -207,6 +207,21 @@ public sealed partial class Plugin
         if (!WaveState.Combat) return true;
         GameBindings.GcCameraPan(__instance);
         GameBindings.GcPeekInspect(__instance);
+        return false;
+    }
+
+    static bool UpdateWaveVisuals(WaveManager __instance)
+    {
+        if (!Guest) return true;
+        if (EscapeMenu.Open || __instance.GameOver || instance.lastFrame == null) return false;
+        bool holdNudge = Relics.DraftOpen || (instance.game && instance.game.ChoiceModalOpen);
+        if (Relics.DraftOpen)
+        {
+            __instance.Spawns?.TickIndicators(Camera.main, true);
+            return false;
+        }
+        GameBindings.WmUpdateIndicators(__instance);
+        __instance.Spawns?.TickIndicators(Camera.main, holdNudge);
         return false;
     }
 

@@ -1,4 +1,4 @@
-# Shared Kingdom (0.8.1)
+# Shared Kingdom (0.8.2)
 
 Steam and LAN co-op for 2–4 players in *Towers of Babble*. Every player must have the same mod and game version installed.
 
@@ -7,7 +7,7 @@ Steam and LAN co-op for 2–4 players in *Towers of Babble*. Every player must h
 1. Close *Towers of Babble*.
 2. In Steam, right-click **Towers of Babble** → **Manage** → **Browse local files**.
 3. If BepInEx is not installed yet, extract [BepInEx 5 (Windows x64)](https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x64_5.4.23.6.zip) into the folder containing `TowersOfBabble.exe`.
-4. Download `SharedKingdom-0.8.1.zip` from [GitHub Releases](https://github.com/vishiswoz/towers_of_babble_multiplayer_mod/releases/latest) and extract it into that same folder, merging the `BepInEx` folders and replacing the old DLL if prompted.
+4. Download `SharedKingdom-0.8.2.zip` from [GitHub Releases](https://github.com/vishiswoz/towers_of_babble_multiplayer_mod/releases/latest) and extract it into that same folder, merging the `BepInEx` folders and replacing the old DLL if prompted.
 5. Launch the game through Steam and click **Multiplayer** below the Librarian Card.
 
 To uninstall, close the game and delete `BepInEx/plugins/SharedKingdom/SharedKingdom.dll`.
