@@ -82,6 +82,7 @@ public sealed partial class Plugin
         Before(gc, "QuestChoicePickSlot", nameof(GuestQuestSlot));
         Before(gc, "QuestCardTake", nameof(GuestQuestCardPick));
         Before(gc, "QuestCardReroll", nameof(GuestQuestCardReroll));
+        Before(gc, "RerollQuestCard", nameof(GuestQuestCardReroll));
         foreach (var m in new[] { "ApplyQuestGlobal", "ApplyQuestCard" })
             Before(gc, m, nameof(Simulation));
         Before(typeof(Building), "DetachLastMod", nameof(Peel));
@@ -414,8 +415,10 @@ public sealed partial class Plugin
         }
         return true;
     }
-    static bool GuestCardPick(int __0) => ForwardDraft("!card_pick," + __0);
-    static bool GuestCardReroll(int __0) => ForwardDraft("!card_reroll," + __0);
+    static bool GuestCardPick(GameController __instance, int __0) =>
+        ForwardDraft((__instance.LetterDraftOpen ? "!letter_pick," : "!card_pick,") + __0);
+    static bool GuestCardReroll(GameController __instance, int __0) =>
+        ForwardDraft((__instance.LetterDraftOpen ? "!letter_reroll," : "!card_reroll,") + __0);
     static bool GuestLetterPick(int __0) => ForwardDraft("!letter_pick," + __0);
     static bool GuestLetterReroll(int __0) => ForwardDraft("!letter_reroll," + __0);
     static bool GuestQuestGlobal() => ForwardDraft("!qc_global");

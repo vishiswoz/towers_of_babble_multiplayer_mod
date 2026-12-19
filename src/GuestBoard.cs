@@ -108,7 +108,6 @@ public sealed partial class Plugin
         if (lastFrameTime > 0f)
             frameInterval = Mathf.Clamp(now - lastFrameTime, 0.02f, 0.25f);
         lastFrameTime = now;
-        lastFrameSeq = b.Seq;
         applying = true;
         try
         {
@@ -199,6 +198,7 @@ public sealed partial class Plugin
                 if (SendAction("!hint_refund")) pendingHintRefund = false;
             }
             lastFrame = b;
+            lastFrameSeq = b.Seq;
             BindProgress(b);
         }
         finally { applying = false; }

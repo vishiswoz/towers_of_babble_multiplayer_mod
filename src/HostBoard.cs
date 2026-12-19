@@ -301,7 +301,7 @@ public sealed partial class Plugin
         var inventory = GameBindings.GcInventory(game);
         var local = inventory.ToArray();
         var bag = bags[id];
-        var fields = new[] { "_pending", "_ghost", "_moving", "_selected", "_grabCandidate" };
+        var fields = new[] { "_pending", "_ghost", "_moving", "_selected", "_grabCandidate", "_hint" };
         var saved = new object[fields.Length];
         for (int k = 0; k < fields.Length; k++) saved[k] = Read<object>(game, fields[k]);
         int hostReroll = GameBindings.GcRerollCost(game);
@@ -381,6 +381,7 @@ public sealed partial class Plugin
                     if (held.Length > 0 && !Room.CanHold(hand.Tiles, held, LevelMods.Active.RerollsIncludeStaged)) return;
                     var rack = GameBindings.GcRack(game);
                     var staged = GameBindings.GcStaging(game);
+                    var beforeTiles = rack.Tiles.ToArray();
                     GameBindings.GcRerollCost(game) = guestRerollCost.TryGetValue(id, out int rc) ? rc : 0;
                     try
                     {
@@ -395,13 +396,22 @@ public sealed partial class Plugin
                         {
                             if (!game.CanRerollRack) return;
                             game.UIRerollRack();
+                            Call(game, "EnsureRequiredLetter");
                             guestRerollCost[id] = GameBindings.GcRerollCost(game);
                             ok = true;
                         }));
                     }
                     finally
                     {
-                        foreach (char c in staged) rack.TryAdd(c);
+                        if (ok)
+                        {
+                            foreach (char c in staged) rack.TryAdd(c);
+                        }
+                        else
+                        {
+                            rack.Clear();
+                            foreach (char c in beforeTiles) rack.TryAdd(c);
+                        }
                         staged.Clear();
                     }
                 }
@@ -472,7 +482,17 @@ public sealed partial class Plugin
         if (cmd == "!relic_reroll")
         {
             if (!Relics.DraftOpen || !Relics.CanRerollOffer) return false;
+            var prevOffer = (RelicDef[])Relics.Offer.Clone();
             Relics.RerollOffer();
+            bool anyValid = false;
+            for (int i = 0; i < Relics.Offer.Length; i++)
+                if (Relics.Offer[i] != null) { anyValid = true; break; }
+            if (!anyValid)
+            {
+                Array.Copy(prevOffer, Relics.Offer, Math.Min(prevOffer.Length, Relics.Offer.Length));
+                GameBindings.Field(typeof(Relics), "_rerolledThisDraft").SetValue(null, false);
+                return false;
+            }
             return true;
         }
         if (ParseIndex(cmd, "!card_pick,", out int cp))
@@ -484,8 +504,9 @@ public sealed partial class Plugin
         if (ParseIndex(cmd, "!card_reroll,", out int cr))
         {
             if (!GameBindings.GcCardOpen(game) || game.LetterDraftOpen || cr >= GameBindings.GcCardCount(game)) return false;
+            if (GameBindings.GcCardRerolled(game)[cr]) return false;
             GameBindings.GcRerollCard(game, cr);
-            return true;
+            return GameBindings.GcCardRerolled(game)[cr];
         }
         if (ParseIndex(cmd, "!letter_pick,", out int lp))
         {
@@ -496,8 +517,9 @@ public sealed partial class Plugin
         if (ParseIndex(cmd, "!letter_reroll,", out int lr))
         {
             if (!game.LetterDraftOpen || lr >= game.LetterDraftCount) return false;
+            if (GameBindings.GcCardRerolled(game)[lr] || LevelMods.Active.NoLetterUpgradeRerolls) return false;
             game.LetterDraftReroll(lr);
-            return true;
+            return GameBindings.GcCardRerolled(game)[lr];
         }
         if (cmd == "!qc_global")
         {
@@ -521,8 +543,10 @@ public sealed partial class Plugin
         if (ParseIndex(cmd, "!qcard_reroll,", out int qr))
         {
             if (!game.QuestCardsOpen || qr >= GameBindings.GcQcValue(game).Length) return false;
+            var rerolled = GameBindings.Read<bool[]>(game, "_qcRerolled");
+            if (rerolled[qr]) return false;
             game.QuestCardReroll(qr);
-            return true;
+            return rerolled[qr];
         }
         return false;
     }
