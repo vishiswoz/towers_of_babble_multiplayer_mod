@@ -110,7 +110,7 @@ public sealed partial class Plugin
         if (!t || !p.IsMine(t)) { p.Toast("Only the owner can set targeting."); return false; }
         if (!Guest) return true;
         int id = p.RemoteId(t);
-        if (id != 0 && __0 >= 0 && __0 <= 2) p.SendAction(new BuildAction('T', id, __0).ToString());
+        if (id != 0 && __0 >= 0 && __0 <= 2) p.lan.SetTarget(id, __0);
         return false;
     }
 

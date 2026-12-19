@@ -614,6 +614,12 @@ var decTimerTeam = TeamPlay.Decode(timerTeam.Encode());
 Check(decTimerTeam.WaveTimer == 18 && decTimerTeam.WaveTimerBy == 2 && decTimerTeam.WaveTimerId == 9,
     "TeamPlay roundtrips WaveTimerId token");
 
+int tgtBy = 0, tgtBld = 0, tgtMode = -1;
+relRoom.Observe("FORT", 12, false, "DOCTOR"); // Combat / Endless (Prep == false)
+relRoom.OnTarget = (by, bId, m) => { tgtBy = by; tgtBld = bId; tgtMode = m; };
+relRoom.Command(3, "!target,555,2");
+Check(tgtBy == 3 && tgtBld == 555 && tgtMode == 2, "guest tower targeting works during combat and endless");
+
 sealed class FlakyProgress : IProgressSink
 {
     public bool FailScore = true;

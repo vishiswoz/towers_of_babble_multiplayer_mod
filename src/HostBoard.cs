@@ -120,6 +120,15 @@ public sealed partial class Plugin
 
     static int CellKey(Vector2Int cell) => (cell.y << 16) | (ushort)cell.x;
 
+    void SetGuestTarget(int playerId, int buildingId, int mode)
+    {
+        if (EscapeMenu.Open || !game || !waves || waves.GameOver || mode < 0 || mode > 2) return;
+        var t = Building.All.Find(v => v && v.GetInstanceID() == buildingId);
+        if (!t || t.IsCivilian || t.Base?.kind != "TOWER" || OwnerOf(t) != playerId) return;
+        t.TargetMode = (Building.Targeting)mode;
+        nextBroadcast = 0;
+    }
+
     void TakeOverBuildings(int seatId)
     {
         int count = 0;

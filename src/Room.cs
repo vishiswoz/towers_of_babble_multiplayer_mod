@@ -95,6 +95,7 @@ internal sealed class Room
     public Action<int, int, int, int> OnCancelWaveToken;
     public Action<int, int> OnDraftPick;
     public Action<int, int> OnSlotClaim;
+    public Action<int, int, int> OnTarget;
     public bool Unanimous => Prep && Seats.Count >= 2 && Seats.Values.All(s => !s.Connected || (s.Ready && s.Pending == ""));
     int serial;
 
@@ -243,6 +244,15 @@ internal sealed class Room
         {
             if (Prep && int.TryParse(message.Substring(6), out int bId) && bId != 0)
                 OnSlotClaim?.Invoke(id, bId);
+            return;
+        }
+        if (message.StartsWith("!target,", StringComparison.Ordinal))
+        {
+            var parts = message.Split(',');
+            if (Level != "" && parts.Length == 3 &&
+                int.TryParse(parts[1], out int bId) && bId != 0 &&
+                int.TryParse(parts[2], out int mode) && mode >= 0 && mode <= 2)
+                OnTarget?.Invoke(id, bId, mode);
             return;
         }
         var p = message.Split('|');
