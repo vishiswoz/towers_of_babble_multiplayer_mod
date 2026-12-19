@@ -63,6 +63,10 @@ internal sealed class GuestDraft
     readonly float[] qcValue = new float[3];
     readonly bool[] qcRerolled = new bool[3];
 
+    internal static GuestDraft SavedHost { get; private set; }
+    public int QueuedRelics;
+    public int PurchaseRelicCredits;
+    public RelicDef[] RelicOffer => relicOffer;
     public bool AnyOpen => RelicOpen || CardOpen || QuestChoiceOpen || QuestCardsOpen;
     public bool CardCrystal => cardCrystal;
     public int CardCount => cardCount;
@@ -166,6 +170,8 @@ internal sealed class GuestDraft
     {
         var hostSnapshot = new GuestDraft(0, 0);
         hostSnapshot.CaptureFromLive(game);
+        var prevHost = SavedHost;
+        SavedHost = prevHost ?? hostSnapshot;
         PushToLive(game);
         try
         {
@@ -174,6 +180,7 @@ internal sealed class GuestDraft
         }
         finally
         {
+            SavedHost = prevHost;
             hostSnapshot.PushToLive(game);
         }
     }

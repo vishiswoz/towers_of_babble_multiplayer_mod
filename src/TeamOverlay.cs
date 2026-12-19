@@ -122,7 +122,7 @@ public sealed partial class Plugin
             return;
         }
         if (!LevelContext.InLevel || lan.Room.Level == "" || LevelBuildIn.Blocking || EscapeMenu.Open) return;
-        if (!visible && team.Title == "" && Event.current.type == EventType.Repaint && Camera.main && MapGrid.Active != null)
+        if (!visible && team.Title == "" && !ModalCoveringBoard() && Event.current.type == EventType.Repaint && Camera.main && MapGrid.Active != null)
             DrawMarkers(team, Camera.main, MapGrid.Active, width, height, scale);
         if (!visible)
             DrawTeamStrip(width);
@@ -236,6 +236,40 @@ public sealed partial class Plugin
         }
     }
 
+    bool ModalCoveringBoard()
+    {
+        if (Relics.DraftOpen && !RelicDraftUI.Peeking) return true;
+        if (LettersUpgradesUI.IsOpen || ConfirmDialogueUI.IsOpen ||
+            FirstTimeExperienceUI.BasicsOpen || WaveManager.DangerConfirmOpen) return true;
+        if ((EndLevelPopUpUI.Visible || (waves && waves.GameOver)) && !EndLevelPopUpUI.Peeking) return true;
+        if (!game) return false;
+        if (game.HintOpen) return true;
+        if (game.LetterDraftOpen && !LetterDraftUI.Peeking) return true;
+        if (GameBindings.GcCardOpen(game) && !game.LetterDraftOpen) return true;
+        if ((game.QuestChoiceOpen || game.QuestCardsOpen) && !QuestCompleteUI.Peeking) return true;
+        return false;
+    }
+
+    bool BadgeBlockedByHud(TeamPlay team, Vector2 guiPoint, float width, float height, float scale)
+    {
+        if (!visible && new Rect((width - 300) / 2f, 6, 300, 34).Contains(guiPoint)) return true;
+        if (lan.Room.Prep && team.WaveTimer > 0 &&
+            new Rect((width - 404) / 2f, !visible ? 42 : 8, 404, 96).Contains(guiPoint)) return true;
+        var screen = new Vector2(guiPoint.x * scale, (height - guiPoint.y) * scale);
+        if (GameBindings.GcInBottomUiBand(screen) || EscapeMenu.DictHudBlocksScreenPoint(screen) ||
+            LettersUpgradesUI.BlocksScreenPoint(screen)) return true;
+        if (!game) return false;
+        var chrome = GameBindings.GcActionChrome(game);
+        if (chrome != null && chrome.BlocksScreenPoint(screen)) return true;
+        var rel = GameBindings.GcUiRelics(game);
+        if (rel != null && rel.BlocksScreenPoint(screen)) return true;
+        var q = GameBindings.GcUiQuests(game);
+        if (q != null && q.BlocksScreenPoint(screen)) return true;
+        var rack = GameBindings.GcUiRack(game);
+        if (rack != null && rack.BlocksScreenPoint(screen)) return true;
+        return false;
+    }
+
     void DrawMarkers(TeamPlay team, Camera camera, MapGrid grid, float width, float height, float scale)
     {
         Vector2 Project(Vector3 pos)
@@ -253,6 +287,7 @@ public sealed partial class Plugin
             if (p.x < 0 || p.y < 0 || p.x > width || p.y > height) continue;
             float side = Mathf.Clamp(half * .85f, 10, 16);
             var tag = new Rect(Mathf.Round(p.x - half), Mathf.Round(p.y - half), side, side);
+            if (BadgeBlockedByHud(team, tag.center, width, height, scale)) continue;
             Fill(new Rect(tag.x - 1, tag.y - 1, side + 2, side + 2), ink);
             Fill(tag, PlayerColor(id));
             TextAt(tag, id.ToString(), (int)side - 1, ink, TextAnchor.MiddleCenter);

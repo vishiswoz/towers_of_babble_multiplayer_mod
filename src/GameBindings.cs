@@ -106,6 +106,9 @@ internal static class GameBindings
     public static readonly AccessTools.FieldRef<GameController, int> GcCardCount = AccessTools.FieldRefAccess<GameController, int>("_cardCount");
     public static readonly AccessTools.FieldRef<GameController, bool> GcStartWithBasics = AccessTools.FieldRefAccess<GameController, bool>("startWithBasics");
     public static readonly AccessTools.FieldRef<GameController, List<char>> GcStaging = AccessTools.FieldRefAccess<GameController, List<char>>("_staging");
+    public static readonly AccessTools.FieldRef<GameController, RelicsWidget> GcUiRelics = AccessTools.FieldRefAccess<GameController, RelicsWidget>("_uiRelics");
+    public static readonly AccessTools.FieldRef<GameController, QuestsWidget> GcUiQuests = AccessTools.FieldRefAccess<GameController, QuestsWidget>("_uiQuests");
+    public static readonly AccessTools.FieldRef<GameController, UITileRack> GcUiRack = AccessTools.FieldRefAccess<GameController, UITileRack>("_uiRack");
 
     public static readonly AccessTools.FieldRef<WaveManager, int> WmWave = AccessTools.FieldRefAccess<WaveManager, int>("_wave");
     public static readonly AccessTools.FieldRef<WaveManager, float> WmCombatTimer = AccessTools.FieldRefAccess<WaveManager, float>("_combatTimer");
@@ -149,6 +152,10 @@ internal static class GameBindings
 
     public static readonly Action<WaveManager> WmUpdateIndicators = MakeMethod<Action<WaveManager>>(typeof(WaveManager), "UpdateIndicators");
     public static readonly Action<WaveManager> WmStartWave = MakeMethod<Action<WaveManager>>(typeof(WaveManager), "StartWave");
+    public static readonly FieldInfo RelPriceFree = Field(typeof(Relics), "_priceFreeRelics");
+    public static readonly FieldInfo RelActiveSet = Field(typeof(Relics), "_active");
+    public static readonly Func<RelicDef, bool> RelOfferable = MakeMethod<Func<RelicDef, bool>>(typeof(Relics), "Offerable", typeof(RelicDef));
+    public static readonly Func<Vector2, bool> GcInBottomUiBand = MakeMethod<Func<Vector2, bool>>(typeof(GameController), "InBottomUiBand", typeof(Vector2));
     public static readonly Action<ResourceNode> RnRefreshLabel = MakeMethod<Action<ResourceNode>>(typeof(ResourceNode), "RefreshLabel");
     public static readonly Action<BuildingActionChrome> ChromeSyncTarget = MakeMethod<Action<BuildingActionChrome>>(typeof(BuildingActionChrome), "SyncTargetButtons");
 

@@ -27,9 +27,11 @@ public sealed partial class Plugin
         Before(typeof(WaveManager), "get_LiveScore", nameof(Score));
         foreach (var name in new[] { "UIContinueEndless", "UIOpenDangerConfirm", "UIStopDanger", "UISetCombatSpeed", "SetCombatSpeed", "EndEndlessRun" })
             Before(typeof(WaveManager), name, nameof(HostWaveControl));
-        Before(typeof(Relics), "Pick", nameof(GuestRelicPick));
-        Before(typeof(Relics), "RerollOffer", nameof(GuestRelicReroll));
-        Before(typeof(Relics), "OpenBuyDraft", nameof(BuyRelic));
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(Relics), "Pick"),
+            prefix: new HarmonyMethod(typeof(Plugin), nameof(OnRelicPick)),
+            postfix: new HarmonyMethod(typeof(Plugin), nameof(AfterRelicPick)));
+        Before(typeof(Relics), "RerollOffer", nameof(OnRelicReroll));
+        Before(typeof(Relics), "OpenBuyDraft", nameof(GuestOpenBuyDraft));
         GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(Quests), "TickLive"),
             prefix: new HarmonyMethod(typeof(Plugin), nameof(Simulation)),
             postfix: new HarmonyMethod(typeof(Plugin), nameof(SyncGuestQuestTick)));
@@ -261,11 +263,31 @@ public sealed partial class Plugin
         return false;
     }
 
-    static bool BuyRelic()
+    static bool GuestOpenBuyDraft()
     {
         if (!Guest) return true;
         if (instance.game && instance.game.CanBuyRelic) instance.SendAction("!buy_relic");
         return false;
+    }
+
+    static bool BuyRelic(GameController __instance)
+    {
+        if (Guest)
+        {
+            if (__instance && __instance.CanBuyRelic) instance.SendAction("!buy_relic");
+            return false;
+        }
+        var p = instance;
+        if (p && p.lan?.Hosting == true && ActivePlayers > 1 && p.hands.Count > 0 && !p.remoteAction)
+        {
+            if (p.TryTeamBuyRelic(1))
+            {
+                p.lan.Room.Seats[1].Ready = false;
+                p.nextBroadcast = 0;
+            }
+            return false;
+        }
+        return true;
     }
 
     static bool ClaimQuest(Quests.Quest __0)
@@ -293,8 +315,63 @@ public sealed partial class Plugin
         return true;
     }
 
-    static bool GuestRelicPick(int __0) => ForwardDraft("!relic_pick," + __0);
-    static bool GuestRelicReroll() => ForwardDraft("!relic_reroll");
+    static bool OnRelicPick(int __0, ref bool __state)
+    {
+        __state = false;
+        if (Guest)
+        {
+            instance.SendAction("!relic_pick," + __0);
+            return false;
+        }
+        var p = instance;
+        if (p && p.lan?.Hosting == true)
+        {
+            if (!Relics.DraftOpen || __0 < 0 || __0 >= Relics.Offer.Length || Relics.Offer[__0] == null)
+                return false;
+            if (Relics.ActiveList.Count >= 15 * Math.Max(1, ActivePlayers))
+            {
+                GameBindings.Field(typeof(Relics), "<DraftOpen>k__BackingField").SetValue(null, false);
+                p.RefundRelicCredit(p.actingPlayer, false);
+                p.nextBroadcast = 0;
+                return false;
+            }
+            if (Relics.Has(Relics.Offer[__0].id))
+            {
+                p.SanitizeOpenRelicOffers();
+                p.nextBroadcast = 0;
+                return false;
+            }
+            __state = true;
+        }
+        return true;
+    }
+
+    static void AfterRelicPick(bool __state)
+    {
+        if (!__state || Relics.DraftOpen) return;
+        var p = instance;
+        if (!p || p.lan?.Hosting != true || Guest) return;
+        p.RefundRelicCredit(p.actingPlayer, true);
+        p.SanitizeOpenRelicOffers();
+        p.nextBroadcast = 0;
+    }
+
+    static bool OnRelicReroll()
+    {
+        if (Guest)
+        {
+            instance.SendAction("!relic_reroll");
+            return false;
+        }
+        var p = instance;
+        if (p && p.lan?.Hosting == true && !p.reservingOffers)
+        {
+            p.WithOtherOffersReserved(p.actingPlayer, () => Relics.RerollOffer());
+            p.nextBroadcast = 0;
+            return false;
+        }
+        return true;
+    }
     static bool GuestCardPick(int __0) => ForwardDraft("!card_pick," + __0);
     static bool GuestCardReroll(int __0) => ForwardDraft("!card_reroll," + __0);
     static bool GuestLetterPick(int __0) => ForwardDraft("!letter_pick," + __0);

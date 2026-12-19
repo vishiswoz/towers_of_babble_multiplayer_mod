@@ -13,7 +13,7 @@ using UnityEngine;
 
 namespace SharedKingdom;
 
-[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.8.3")]
+[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.8.4")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     static Plugin instance;
@@ -127,6 +127,8 @@ public sealed partial class Plugin : BaseUnityPlugin
             "CrystalBuffCost", "get_HintCost", "get_RackRerollCost" })
             GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(GameController), method), postfix: pricePatch);
         GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(Relics), "get_NextBuyCost"), postfix: pricePatch);
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(GameController), "get_AtRelicLimit"),
+            prefix: new HarmonyMethod(typeof(Plugin), nameof(TeamRelicLimit)));
         foreach (var method in new[] { "RerollRack", "get_CanRerollRack", "DrawRack" })
             GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(GameController), method),
                 transpiler: new HarmonyMethod(typeof(Plugin), nameof(ReadRerollPrice)));
@@ -167,6 +169,16 @@ public sealed partial class Plugin : BaseUnityPlugin
 
     static void ScalePrice(ref int __result) => __result = Price(__result);
 
+    static bool TeamRelicLimit(ref bool __result)
+    {
+        int players = ActivePlayers;
+        if (players <= 1) return true;
+        int pending = instance && instance.lan?.Hosting == true ? instance.PendingRelicDraftCount() : 0;
+        __result = Relics.ActiveList.Count + pending >= 15 * players ||
+            (instance && instance.lan?.Hosting == true && Relics.PoolCount <= pending);
+        return false;
+    }
+
     // RerollRack reads the field for payment, then again to grow the next base price.
     // Only scale the payment read. UI reads use the same final price.
     static IEnumerable<CodeInstruction> ReadRerollPrice(IEnumerable<CodeInstruction> instructions,
@@ -194,7 +206,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         if (__instance.DangerMode || __instance.Endless) return true;
         p.Observe();
         p.lan.Room.Seats[1].Ready = true;
-        if (p.waves == __instance && p.lan.Room.Unanimous)
+        if (p.waves == __instance && p.lan.Room.Unanimous && !p.AnyTeamModalBlocked())
         {
             p.waveTimerEnd = default;
             p.waveTimerBy = 0;
@@ -230,6 +242,14 @@ public sealed partial class Plugin : BaseUnityPlugin
         Toast($"P{byPlayer} cancelled the wave timer.");
     }
 
+    bool AnyTeamModalBlocked()
+    {
+        if (!game) return false;
+        bool anyDraftOpen = game.ChoiceModalOpen || hostQueuedRelics > 0 ||
+            guestDrafts.Any(kv => lan.Room.Seats.TryGetValue(kv.Key, out var s) && s.Connected && (kv.Value.AnyOpen || kv.Value.QueuedRelics > 0));
+        return EscapeMenu.Open || anyDraftOpen || GameBindings.GcQuestClaim(game) != null;
+    }
+
     void UpdateWaveTimer()
     {
         var team = lan?.Room.Team;
@@ -242,9 +262,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             team.WaveTimerBy = 0;
             return;
         }
-        bool anyDraftOpen = game.ChoiceModalOpen ||
-            guestDrafts.Any(kv => lan.Room.Seats.TryGetValue(kv.Key, out var s) && s.Connected && kv.Value.AnyOpen);
-        bool modalBlocked = EscapeMenu.Open || anyDraftOpen || GameBindings.GcQuestClaim(game) != null;
+        bool modalBlocked = AnyTeamModalBlocked();
         if (lan.Room.Unanimous && !modalBlocked)
         {
             waveTimerEnd = default;
@@ -338,6 +356,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         bool resolved = SyncGuests(process);
         if (process && hands.Count > 0)
         {
+            if (PumpQueuedRelicDrafts()) resolved = true;
             UpdateWaveTimer();
             if (resolved || Time.realtimeSinceStartup >= nextBroadcast)
             {

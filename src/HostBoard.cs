@@ -32,6 +32,8 @@ public sealed partial class Plugin
     readonly Dictionary<int, GuestQuests> guestQuests = new Dictionary<int, GuestQuests>();
     readonly Dictionary<int, string> signatures = new Dictionary<int, string>();
     int questClaimOwner = 1;
+    int hostQueuedRelics, hostPurchaseRelicCredits;
+    bool reservingOffers;
 
     static T Read<T>(object obj, string name) => GameBindings.Read<T>(obj, name);
     static void Write(object obj, string name, object value) => GameBindings.Write(obj, name, value);
@@ -46,6 +48,8 @@ public sealed partial class Plugin
         guestRerollCost.Clear(); guestHintsUsed.Clear(); guestHintPaid.Clear(); guestPrimaryUsed.Clear();
         guestDrafts.Clear(); guestQuests.Clear();
         questClaimOwner = 1;
+        hostQueuedRelics = hostPurchaseRelicCredits = 0;
+        reservingOffers = false;
         itemSerial = 0;
         waveTimerEnd = default;
         waveTimerBy = 0;
@@ -272,6 +276,8 @@ public sealed partial class Plugin
                 game.UIBuyHarvestUpgrade();
                 return true;
             }
+            if (command == "!buy_relic")
+                return TryTeamBuyRelic(id);
             if (IsDraftCommand(command))
             {
                 QuestsFor(id).WithQuests(() =>
@@ -327,7 +333,7 @@ public sealed partial class Plugin
     }
 
     static bool IsDraftCommand(string cmd) =>
-        cmd == "!buy_ore" || cmd == "!buy_crystal" || cmd == "!buy_relic" ||
+        cmd == "!buy_ore" || cmd == "!buy_crystal" ||
         cmd == "!relic_reroll" || cmd == "!qc_global" || cmd == "!qc_slot" ||
         cmd.StartsWith("!quest,", StringComparison.Ordinal) ||
         cmd.StartsWith("!relic_pick,", StringComparison.Ordinal) ||
@@ -358,12 +364,6 @@ public sealed partial class Plugin
             if (!game.CanBuyCrystalUpgrade) return false;
             game.UIBuyCrystalUpgrade();
             return game.LetterDraftOpen;
-        }
-        if (cmd == "!buy_relic")
-        {
-            if (!game.CanBuyRelic) return false;
-            game.UIBuyRelic();
-            return Relics.DraftOpen;
         }
         if (ParseIndex(cmd, "!quest,", out int qIdx))
         {
@@ -433,6 +433,225 @@ public sealed partial class Plugin
             return true;
         }
         return false;
+    }
+
+    int PendingRelicDraftCount()
+    {
+        int n = (Relics.DraftOpen ? 1 : 0) + hostQueuedRelics;
+        foreach (var kv in guestDrafts)
+            if (lan?.Room.Seats.TryGetValue(kv.Key, out var s) == true && s.Connected)
+                n += (kv.Value.RelicOpen ? 1 : 0) + kv.Value.QueuedRelics;
+        return n;
+    }
+
+    void RefundRelicCredit(int playerId, bool picked)
+    {
+        if (playerId == 1)
+        {
+            if (hostPurchaseRelicCredits <= 0) return;
+            hostPurchaseRelicCredits--;
+        }
+        else
+        {
+            var gd = DraftFor(playerId);
+            if (gd.PurchaseRelicCredits <= 0) return;
+            gd.PurchaseRelicCredits--;
+        }
+        if (picked)
+            GameBindings.RelPriceFree.SetValue(null, (int)GameBindings.RelPriceFree.GetValue(null) + 1);
+    }
+
+    void WithOtherOffersReserved(int excludePlayerId, Action action)
+    {
+        var active = (HashSet<string>)GameBindings.RelActiveSet.GetValue(null);
+        var added = new List<string>(12);
+        void Reserve(RelicDef[] offer)
+        {
+            if (offer == null) return;
+            for (int i = 0; i < offer.Length; i++)
+            {
+                string id = offer[i]?.id;
+                if (!string.IsNullOrEmpty(id) && active.Add(id)) added.Add(id);
+            }
+        }
+        if (excludePlayerId != 1)
+        {
+            if (GuestDraft.SavedHost != null)
+            {
+                if (GuestDraft.SavedHost.RelicOpen) Reserve(GuestDraft.SavedHost.RelicOffer);
+            }
+            else if (Relics.DraftOpen) Reserve(Relics.Offer);
+        }
+        foreach (var kv in guestDrafts)
+            if (kv.Key != excludePlayerId && kv.Value.RelicOpen)
+                Reserve(kv.Value.RelicOffer);
+        bool prev = reservingOffers;
+        reservingOffers = true;
+        try { action(); }
+        finally
+        {
+            reservingOffers = prev;
+            for (int i = 0; i < added.Count; i++) active.Remove(added[i]);
+        }
+    }
+
+    void SanitizeOpenRelicOffers()
+    {
+        var used = new HashSet<string>();
+        void Collect(RelicDef[] offer)
+        {
+            if (offer == null) return;
+            for (int i = 0; i < offer.Length; i++)
+                if (offer[i] != null && !string.IsNullOrEmpty(offer[i].id))
+                    used.Add(offer[i].id);
+        }
+        bool hostOpen = GuestDraft.SavedHost != null ? GuestDraft.SavedHost.RelicOpen : Relics.DraftOpen;
+        RelicDef[] hostOffer = GuestDraft.SavedHost != null ? GuestDraft.SavedHost.RelicOffer : Relics.Offer;
+        if (hostOpen) Collect(hostOffer);
+        foreach (var kv in guestDrafts)
+        {
+            if (GuestDraft.SavedHost != null && kv.Key == actingPlayer) continue;
+            if (kv.Value.RelicOpen) Collect(kv.Value.RelicOffer);
+        }
+
+        bool FixOffer(RelicDef[] offer)
+        {
+            bool anyLeft = false;
+            for (int i = 0; i < offer.Length; i++)
+            {
+                var d = offer[i];
+                if (d != null && Relics.Has(d.id))
+                {
+                    RelicDef replacement = null;
+                    foreach (var cand in Relics.All)
+                    {
+                        if (cand != null && !used.Contains(cand.id) && GameBindings.RelOfferable(cand))
+                        {
+                            replacement = cand;
+                            used.Add(cand.id);
+                            break;
+                        }
+                    }
+                    offer[i] = replacement;
+                }
+                if (offer[i] != null) anyLeft = true;
+            }
+            return anyLeft;
+        }
+
+        if (hostOpen && !FixOffer(hostOffer))
+        {
+            if (GuestDraft.SavedHost != null) GuestDraft.SavedHost.RelicOpen = false;
+            else GameBindings.Field(typeof(Relics), "<DraftOpen>k__BackingField").SetValue(null, false);
+            RefundRelicCredit(1, false);
+        }
+        foreach (var kv in guestDrafts)
+        {
+            if (GuestDraft.SavedHost != null && kv.Key == actingPlayer) continue;
+            if (kv.Value.RelicOpen && !FixOffer(kv.Value.RelicOffer))
+            {
+                kv.Value.RelicOpen = false;
+                RefundRelicCredit(kv.Key, false);
+            }
+        }
+    }
+
+    void OpenHostRelicDraft()
+    {
+        float prevScale = Time.timeScale;
+        WithOtherOffersReserved(1, () => Relics.OpenBuyDraft());
+        if (!Relics.DraftOpen)
+            RefundRelicCredit(1, false);
+        if (!EscapeMenu.Open && waves && waves.InPrep) Time.timeScale = prevScale == 0 ? 1 : prevScale;
+    }
+
+    void OpenGuestRelicDraft(int pid, GuestDraft gd)
+    {
+        float prevScale = Time.timeScale;
+        gd.WithDraft(game, () =>
+        {
+            WithOtherOffersReserved(pid, () => Relics.OpenBuyDraft());
+        });
+        if (!gd.RelicOpen)
+            RefundRelicCredit(pid, false);
+        if (!EscapeMenu.Open && waves && waves.InPrep) Time.timeScale = prevScale == 0 ? 1 : prevScale;
+    }
+
+    bool PumpQueuedRelicDrafts()
+    {
+        if (!game || !waves || !waves.InPrep || waves.GameOver || EscapeMenu.Open) return false;
+        bool opened = false;
+        bool claimBusy = GameBindings.GcQuestClaim(game) != null;
+        if (hostQueuedRelics > 0 && !game.ChoiceModalOpen && !Relics.DraftOpen && !claimBusy)
+        {
+            hostQueuedRelics--;
+            OpenHostRelicDraft();
+            opened = true;
+        }
+        foreach (var kv in guestDrafts)
+        {
+            int pid = kv.Key;
+            var gd = kv.Value;
+            if (gd.QueuedRelics <= 0 || gd.AnyOpen) continue;
+            if (!lan.Room.Seats.TryGetValue(pid, out var s) || !s.Connected) continue;
+            if (claimBusy && questClaimOwner == pid) continue;
+            gd.QueuedRelics--;
+            OpenGuestRelicDraft(pid, gd);
+            opened = true;
+        }
+        return opened;
+    }
+
+    bool TryTeamBuyRelic(int buyerId)
+    {
+        if (!game || !waves || !waves.InPrep || waves.GameOver || EscapeMenu.Open ||
+            GameBindings.GcQuestClaim(game) != null) return false;
+        int players = Math.Max(1, ActivePlayers);
+        int pending = PendingRelicDraftCount();
+        if (Relics.PoolCount <= pending || Relics.ActiveList.Count + pending >= 15 * players)
+            return false;
+        if (buyerId == 1)
+        {
+            if (!game.CanBuyRelic) return false;
+        }
+        else if (DraftFor(buyerId).AnyOpen) return false;
+
+        var recipients = new List<int>(Room.MaxPlayers) { buyerId };
+        if (buyerId != 1) recipients.Add(1);
+        foreach (var pair in lan.Room.Seats.OrderBy(s => s.Key))
+            if (pair.Key > 1 && pair.Key != buyerId && pair.Value.Connected)
+                recipients.Add(pair.Key);
+
+        int available = Math.Min(15 * players - (Relics.ActiveList.Count + pending),
+            Math.Max(0, Relics.PoolCount - pending));
+        if (available <= 0) return false;
+
+        int cost = Relics.NextBuyCost;
+        if (!game.Store.Take("ore", cost)) return false;
+
+        // Advance the base relic price tier by 1 purchase; each pick from this purchase adds +1 to _priceFreeRelics
+        // so ActiveList.Count - _priceFreeRelics equals the exact number of purchases before, during, and after picks.
+        GameBindings.RelPriceFree.SetValue(null, (int)GameBindings.RelPriceFree.GetValue(null) - 1);
+
+        int count = Math.Min(recipients.Count, available);
+        for (int i = 0; i < count; i++)
+        {
+            int pid = recipients[i];
+            if (pid == 1)
+            {
+                hostPurchaseRelicCredits++;
+                if (!game.ChoiceModalOpen && !Relics.DraftOpen) OpenHostRelicDraft();
+                else hostQueuedRelics++;
+            }
+            else
+            {
+                var gd = DraftFor(pid);
+                gd.PurchaseRelicCredits++;
+                if (!gd.AnyOpen) OpenGuestRelicDraft(pid, gd);
+                else gd.QueuedRelics++;
+            }
+        }
+        return true;
     }
 
     bool ApplyAction(int player, List<UnitDef> inventory, BuildAction action, Building dragging)
