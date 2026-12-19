@@ -26,7 +26,7 @@ internal sealed class SteamLink : ISteamLink
             m_val=new SteamNetworkingConfigValue_t.OptionValue {m_int32=value}};
 
     static readonly SteamNetworkingConfigValue_t[] options={
-        Option(ESteamNetworkingConfigValue.k_ESteamNetworkingConfig_SendBufferSize,2*1024*1024),
+        Option(ESteamNetworkingConfigValue.k_ESteamNetworkingConfig_SendBufferSize,8*1024*1024),
         Option(ESteamNetworkingConfigValue.k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable,0)
     };
 

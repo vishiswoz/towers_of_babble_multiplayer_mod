@@ -509,8 +509,7 @@ public sealed partial class Plugin
         if (!__instance.CanRerollRack) return false;
         string held = new string(__instance.StagedLetters.ToArray()).ToUpperInvariant();
         string cmd = held.Length > 0 ? "!roll," + held : "!roll";
-        if (instance.SendAction(cmd) && LevelMods.Active.RerollsIncludeStaged)
-            GameBindings.GcReturnStaging(__instance);
+        instance.SendAction(cmd);
         return false;
     }
 

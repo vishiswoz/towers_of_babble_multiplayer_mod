@@ -122,7 +122,7 @@ public sealed partial class Plugin
 
     void SetGuestTarget(int playerId, int buildingId, int mode)
     {
-        if (EscapeMenu.Open || !game || !waves || waves.GameOver || mode < 0 || mode > 2) return;
+        if (!game || !waves || waves.GameOver || mode < 0 || mode > 2) return;
         var t = Building.All.Find(v => v && v.GetInstanceID() == buildingId);
         if (!t || t.IsCivilian || t.Base?.kind != "TOWER" || OwnerOf(t) != playerId) return;
         t.TargetMode = (Building.Targeting)mode;
@@ -305,6 +305,22 @@ public sealed partial class Plugin
     // overwrite a different player's ghost, selection, staged tiles or cursor.
     bool UsePlayer(int id, GuestRack hand, string command)
     {
+        if (command == "!hint_refund")
+        {
+            if (!game || !waves || !waves.InPrep || waves.GameOver) return false;
+            bool active = guestHintActive.TryGetValue(id, out bool a) && a;
+            int paid = guestHintPaid.TryGetValue(id, out int p) ? p : 0;
+            if (active || paid > 0)
+            {
+                if (paid > 0) game.Store.Refund("crystal", paid);
+                guestHintPaid[id] = 0;
+                guestHintActive[id] = false;
+                if (guestHintsUsed.TryGetValue(id, out int u) && u > 0)
+                    guestHintsUsed[id] = u - 1;
+                return true;
+            }
+            return false;
+        }
         if (EscapeMenu.Open || !waves.InPrep || waves.GameOver || GameBindings.GcQuestClaim(game) != null)
             return false;
         var inventory = GameBindings.GcInventory(game);
@@ -345,21 +361,6 @@ public sealed partial class Plugin
                 guestHintPaid[id] = cost;
                 guestHintActive[id] = true;
                 return true;
-            }
-            if (command == "!hint_refund")
-            {
-                bool active = guestHintActive.TryGetValue(id, out bool a) && a;
-                int paid = guestHintPaid.TryGetValue(id, out int p) ? p : 0;
-                if (active || paid > 0)
-                {
-                    if (paid > 0) game.Store.Refund("crystal", paid);
-                    guestHintPaid[id] = 0;
-                    guestHintActive[id] = false;
-                    if (guestHintsUsed.TryGetValue(id, out int u) && u > 0)
-                        guestHintsUsed[id] = u - 1;
-                    return true;
-                }
-                return false;
             }
             if (command == "!buy_rack")
             {

@@ -152,7 +152,8 @@ public sealed partial class Plugin
             foreach (var p in b.Letters) LetterBuffs.Set(p.Key, p.Value.key, p.Value.value, p.Value.tier);
             if (lastRack != me.Rack || game.RackCapacity != b.RackCapacity)
             {
-                var held = room.Prep ? game.StagedLetters.ToArray() : Array.Empty<char>();
+                var held = room.Prep && !LevelMods.Active.RerollsIncludeStaged
+                    ? game.StagedLetters.ToArray() : Array.Empty<char>();
                 GameBindings.GcReturnStaging(game);
                 var hand = new Rack(b.RackCapacity);
                 foreach (char c in me.Rack) hand.TryAdd(c);
@@ -172,25 +173,32 @@ public sealed partial class Plugin
             if (chrome != null && GameBindings.ChromeBound(chrome))
                 GameBindings.ChromeSyncTarget(chrome);
             SyncEnemies(b);
-            if (openApprovedHint && room.Prep && !game.HintOpen)
+            if (openApprovedHint)
             {
-                openingApprovedHint = true;
-                try
+                if (room.Prep && !game.HintOpen)
                 {
-                    GameBindings.GcHintsUsed(game) = Math.Max(0, b.HintsUsed - 1);
-                    // Restore pre-debit crystals so native UIHint's CanHint check passes even on the last crystals.
-                    amounts["crystal"] = b.Crystal + b.HintPaid;
-                    game.UIHint();
-                    // If RackHint found 0 spellable words (HintCancellable == false), refund the host charge immediately.
-                    if (game.HintOpen && !game.HintCancellable)
-                        pendingHintRefund = true;
+                    openingApprovedHint = true;
+                    try
+                    {
+                        GameBindings.GcHintsUsed(game) = Math.Max(0, b.HintsUsed - 1);
+                        // Restore pre-debit crystals so native UIHint's CanHint check passes even on the last crystals.
+                        amounts["crystal"] = b.Crystal + b.HintPaid;
+                        game.UIHint();
+                        // If UIHint failed to open (e.g. started placing) or found 0 spellable words, refund immediately.
+                        if (!game.HintOpen || !game.HintCancellable)
+                            pendingHintRefund = true;
+                    }
+                    finally
+                    {
+                        openingApprovedHint = false;
+                        GameBindings.GcHintsUsed(game) = b.HintsUsed;
+                        GameBindings.GcHintPaid(game) = b.HintPaid;
+                        amounts["crystal"] = b.Crystal;
+                    }
                 }
-                finally
+                else
                 {
-                    openingApprovedHint = false;
-                    GameBindings.GcHintsUsed(game) = b.HintsUsed;
-                    GameBindings.GcHintPaid(game) = b.HintPaid;
-                    amounts["crystal"] = b.Crystal;
+                    pendingHintRefund = true;
                 }
             }
             if (pendingHintRefund && room.Prep && waiting < 0 && me.Pending == "")
