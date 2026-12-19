@@ -169,35 +169,31 @@ public sealed partial class Plugin
         int players = ActivePlayers;
         if (players <= 1) return;
 
+        __result.basicsHp = WaveSize.Health(__result.basicsHp, players);
+
         if (__result.specials != null && __result.specials.Count > 0)
         {
             var specials = new List<WaveManager.WaveGroup>(__result.specials);
             for (int i = 0; i < specials.Count; i++)
             {
                 var group = specials[i];
-                group.count = WaveSize.Ordinary(group.count, players);
+                group.hp = WaveSize.Health(group.hp, players);
                 specials[i] = group;
             }
             __result.specials = specials;
         }
 
-        if (__result.numberMix == null || __result.numberMix.Count == 0)
+        if (__result.numberMix != null && __result.numberMix.Count > 0)
         {
-            __result.basics = WaveSize.Ordinary(__result.basics, players);
-            return;
+            // Work on a copy so repeated previews never compound the change.
+            var mix = new List<WaveManager.WaveGroup>(__result.numberMix);
+            for (int i = 0; i < mix.Count; i++)
+            {
+                var group = mix[i];
+                group.hp = WaveSize.Health(group.hp, players);
+                mix[i] = group;
+            }
+            __result.numberMix = mix;
         }
-
-        // SpawnWave reads the mixed groups instead of basics for number waves.
-        // Work on a copy so repeated previews never compound the change.
-        var mix = new List<WaveManager.WaveGroup>(__result.numberMix);
-        var amounts = WaveSize.Mix(mix.Select(group => group.count).ToArray(), players);
-        for (int i = 0; i < mix.Count; i++)
-        {
-            var group = mix[i];
-            group.count = amounts[i];
-            mix[i] = group;
-        }
-        __result.numberMix = mix;
-        __result.basics = amounts.Sum();
     }
 }

@@ -13,7 +13,7 @@ using UnityEngine;
 
 namespace SharedKingdom;
 
-[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.9.0")]
+[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.9.1")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     static Plugin instance;
@@ -754,7 +754,7 @@ public sealed partial class Plugin : BaseUnityPlugin
                 }
             }
             if (lan.Hosting)
-                GUILayout.Label(LevelContext.InLevel ? $"Scaling {ActivePlayers}× (Prices, Enemies, Build Cap, Nodes)" :
+                GUILayout.Label(LevelContext.InLevel ? $"Scaling {ActivePlayers}× (Prices, Enemy HP, Build Cap, Nodes)" :
                     $"Team scaling at level start: {room.Seats.Count}×", winLabel);
             GUILayout.Label(room.Level == "" ? (room.Preview != "" ? room.Preview + "  /  Choosing loadout" : "At Librarian Card") :
                 room.Level + "  /  Wave " + room.Wave + (room.Prep ? "  (Planning)" : "  (Combat)"), winLabel);

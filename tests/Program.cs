@@ -393,16 +393,15 @@ r.Locked=false;
 Check(r.Join()==4 && r.Seats[4].Rack=="", "next guest inherits no tiles");
 foreach(int players in Enumerable.Range(1,4))
 {
-    Check(WaveSize.Ordinary(100,players)==100*players, $"ordinary roster for {players}");
-    Check(WaveSize.Ordinary(0,players)==0,"no ordinary spawns on special-only waves");
+    Check(WaveSize.Health(1.5f, players) == 1.5f * players, $"enemy HP scales {players}x");
+    Check(WaveSize.Health(0f, players) == 0f, $"zero HP stays zero for {players}");
+    Check(WaveSize.Ordinary(100, players) == 100, $"ordinary count stays 1x for {players}");
     foreach(var counts in new[]{new[]{1,1,2,1,1},new[]{10,2,12,0},new[]{0,0},new[]{10,30,60}})
     {
-        var scaled=WaveSize.Mix(counts,players);
-        if(scaled.Sum()!=WaveSize.Ordinary(counts.Sum(),players) ||
-           scaled.Where((n,i)=>n<counts[i] || counts[i]==0 && n!=0).Any())
-            throw new Exception("Invalid mix");
+        var scaled = WaveSize.Mix(counts, players);
+        if(!scaled.SequenceEqual(counts)) throw new Exception("Invalid mix");
     }
-    Check(true, $"mixed counts preserve types and match preview for {players}");
+    Check(true, $"mixed counts stay 1x for {players}");
 }
 
 var game = new SticksAndStones.Game.GameController();
