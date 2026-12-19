@@ -13,7 +13,7 @@ using UnityEngine;
 
 namespace SharedKingdom;
 
-[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.9.8")]
+[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.9.9")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     static Plugin instance;
@@ -35,7 +35,8 @@ public sealed partial class Plugin : BaseUnityPlugin
     bool positioned;
     GUIStyle winFrame, winLabel, winBold, winBtn, winPrimaryBtn, winDangerBtn, winCallout;
     readonly List<Texture2D> ownedTextures = new List<Texture2D>();
-    RectTransform card;
+    RectTransform card, voidTitle;
+    Component voidTitleText;
     Canvas canvas;
     readonly Vector3[] corners = new Vector3[4];
 
@@ -96,19 +97,60 @@ public sealed partial class Plugin : BaseUnityPlugin
         if (!instance) return;
         instance.card = AccessTools.Method(typeof(VoidScreenUI), "CardRoot")?.Invoke(__instance, null) as RectTransform;
         if (instance.card) instance.canvas = instance.card.GetComponentInParent<Canvas>();
+        instance.voidTitle = null;
+        instance.voidTitleText = null;
+        var root = AccessTools.Field(typeof(VoidScreenUI), "voidScreen")?.GetValue(__instance) as GameObject;
+        if (!root) return;
+        foreach (var comp in root.GetComponentsInChildren<Component>(true))
+        {
+            if (!comp) continue;
+            var textProp = comp.GetType().GetProperty("text");
+            if (textProp == null || textProp.PropertyType != typeof(string)) continue;
+            string txt = textProp.GetValue(comp) as string;
+            if (txt != null && string.Equals(txt.Trim(), "VOID", StringComparison.OrdinalIgnoreCase))
+            {
+                instance.voidTitle = comp.GetComponent<RectTransform>();
+                instance.voidTitleText = comp;
+                if (!instance.canvas && instance.voidTitle)
+                    instance.canvas = instance.voidTitle.GetComponentInParent<Canvas>();
+                break;
+            }
+        }
     }
 
     Rect LauncherRect(float width, float height)
     {
         if (LevelContext.InLevel) return new Rect(14, 48, 140, 34);
-        if (!card || !canvas) return new Rect(width * .82f, height * .56f, width * .16f, 36);
-        card.GetWorldCorners(corners);
-        var camera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
-        var left = RectTransformUtility.WorldToScreenPoint(camera, corners[0]);
-        var right = RectTransformUtility.WorldToScreenPoint(camera, corners[3]);
-        float ratio = width / Screen.width;
-        return new Rect(left.x * ratio, Mathf.Min(height - 44, height - left.y * ratio + 10),
-            (right.x - left.x) * ratio, 38);
+        const float btnW = 196f, btnH = 36f;
+        if (voidTitle && canvas)
+        {
+            var camera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+            float ratio = width / Screen.width;
+            Vector2 anchorScreen = default;
+            bool usedBounds = false;
+            var boundsProp = voidTitleText?.GetType().GetProperty("textBounds");
+            if (boundsProp != null && boundsProp.PropertyType == typeof(Bounds))
+            {
+                var b = (Bounds)boundsProp.GetValue(voidTitleText);
+                if (b.size.x > 0.1f)
+                {
+                    var worldPt = voidTitle.TransformPoint(new Vector3(b.max.x, b.center.y, 0f));
+                    anchorScreen = RectTransformUtility.WorldToScreenPoint(camera, worldPt);
+                    usedBounds = true;
+                }
+            }
+            if (!usedBounds)
+            {
+                voidTitle.GetWorldCorners(corners);
+                var topRight = RectTransformUtility.WorldToScreenPoint(camera, corners[2]);
+                var botRight = RectTransformUtility.WorldToScreenPoint(camera, corners[3]);
+                anchorScreen = new Vector2(topRight.x, (topRight.y + botRight.y) * 0.5f);
+            }
+            float x = Mathf.Clamp(anchorScreen.x * ratio + 18f, 12f, Math.Max(12f, width - btnW - 12f));
+            float y = Mathf.Clamp(height - anchorScreen.y * ratio - btnH * 0.5f, 8f, Math.Max(8f, height - btnH - 8f));
+            return new Rect(x, y, btnW, btnH);
+        }
+        return new Rect(210f, 18f, btnW, btnH);
     }
 
     void Awake()
