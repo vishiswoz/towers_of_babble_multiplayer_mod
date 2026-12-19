@@ -31,6 +31,8 @@ public sealed partial class Plugin
             postfix: new HarmonyMethod(typeof(Plugin), nameof(RefillGuests)));
         GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(WaveManager), "ComposeWave"),
             postfix: new HarmonyMethod(typeof(Plugin), nameof(ScaleWave)));
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(Enemy), "Spawn"),
+            postfix: new HarmonyMethod(typeof(Plugin), nameof(ScaleFlatHpEnemy)));
     }
 
     // Remote word creation must not grab the local cursor.
@@ -124,6 +126,9 @@ public sealed partial class Plugin
         var p = instance;
         if (!p || !p.pricedLevel || !LevelContext.InLevel || p.prices == null) return;
         p.guestPrimaryUsed.Clear();
+        int growth = Math.Max(1, LevelMods.Active.RerollCostGrowth);
+        foreach (int id in p.guestRerollCost.Keys.ToArray())
+            p.guestRerollCost[id] = Math.Max(0, p.guestRerollCost[id] / growth);
         int upgrades = GameBindings.GcRackUpgrades(p.pricedLevel);
         int step = LevelMods.Active.RackUpgradesHalved ? 1 : 2;
         foreach (var pair in p.hands)
@@ -161,7 +166,31 @@ public sealed partial class Plugin
             seat.Feedback = feedback;
             status = $"P{id}   {feedback}";
         }
+        if (resolved)
+        {
+            int newUpgrades = GameBindings.GcRackUpgrades(game);
+            if (newUpgrades != upgrades)
+            {
+                foreach (var pair in hands)
+                {
+                    if (!room.Seats.ContainsKey(pair.Key)) continue;
+                    WithPlayerTalents(pair.Key, () => pair.Value.SyncCapacity(game, newUpgrades, step));
+                    room.SetRack(pair.Key, pair.Value.Tiles);
+                }
+            }
+        }
         return resolved;
+    }
+
+    static void ScaleFlatHpEnemy(Enemy __result, Enemy.EnemyType __2)
+    {
+        if (Guest || !__result || __2 != Enemy.EnemyType.SixDie) return;
+        int players = ActivePlayers;
+        if (players <= 1) return;
+        float scaled = WaveSize.Health(GameBindings.EnmMaxHealth(__result), players);
+        GameBindings.EnmMaxHealth(__result) = scaled;
+        GameBindings.EnmHealth(__result) = scaled;
+        GameBindings.EnmUpdateHealthBar(__result);
     }
 
     static void ScaleWave(ref WaveManager.WaveComp __result)

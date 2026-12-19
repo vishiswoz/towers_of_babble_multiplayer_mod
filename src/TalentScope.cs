@@ -216,7 +216,10 @@ public sealed partial class Plugin
         if (!p || Guest || p.lan == null || ActivePlayers < 2 || !__2 || __0 <= 0f) return;
         var t = p.TalentsForBuilding(__2);
         if (t == null) return;
-        float hostMult = 1f + CommunalTalents.PoisonPct;
+        // Read the true host PoisonPct (activeTalents may already be scoped to the firing guest inside DeliverHit).
+        float hostPoisonPct = 0f;
+        WithTalents(null, () => { hostPoisonPct = CommunalTalents.PoisonPct; });
+        float hostMult = 1f + hostPoisonPct;
         float ownerMult = 1f + t.PoisonPct;
         if (hostMult > 0f && ownerMult != hostMult)
             __0 *= ownerMult / hostMult;

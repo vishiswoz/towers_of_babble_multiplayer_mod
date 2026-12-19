@@ -23,9 +23,9 @@ string key=Guid.NewGuid().ToString("N");
 Check(SteamInvite.Parse("game.exe "+SteamInvite.Format(76561198000000001,key),out ulong account,out string token) &&
     account==76561198000000001 && token==key, "Steam cold launch and invite address");
 Check(SteamInvite.Parse("game.exe \""+SteamInvite.Format(76561198000000001,key)+"\"",out _,out _),"quoted Steam startup argument");
-Check(!SteamInvite.Parse("+sharedkingdom8 12."+key,out _,out _) &&
-    !SteamInvite.Parse("+sharedkingdom9 12.bad",out _,out _) &&
-    !SteamInvite.Parse("+sharedkingdom9 0."+key,out _,out _),"old and invalid invites ignored");
+Check(!SteamInvite.Parse("+sharedkingdom9 12."+key,out _,out _) &&
+    !SteamInvite.Parse("+sharedkingdom10 12.bad",out _,out _) &&
+    !SteamInvite.Parse("+sharedkingdom10 0."+key,out _,out _),"old and invalid invites ignored");
 var wire=new SteamWire(true);
 var random=new byte[520000];
 new Random(42).NextBytes(random);
@@ -261,7 +261,7 @@ foreach(var peer in new[]{a,b,c})
 Check(BuildAction.Parse("@T,-20,2,0,0",out var target) && target.X==2 &&
     !BuildAction.Parse("@T,-20,3,0,0",out _) && !BuildAction.Parse("@T,-20,1,0,9",out _),"bounded tower targeting");
 bool incompatible=false;
-try { new Room().Read(r.Snapshot(2).Replace("SK9|","SK8|")); } catch(FormatException) { incompatible=true; }
+try { new Room().Read(r.Snapshot(2).Replace("SK10|","SK9|")); } catch(FormatException) { incompatible=true; }
 Check(incompatible,"previous protocol rejected");
 bool truncated=false;
 var packet=Convert.FromBase64String(r.Seats[2].Frame);
@@ -608,6 +608,11 @@ var capGame = new SticksAndStones.Game.GameController();
 var lowRackGuest = new GuestRack(capGame, 99, 2, rackBonusDelta: -2);
 lowRackGuest.SyncCapacity(capGame, rackUpgrades: 2, step: 2);
 Check(lowRackGuest.Capacity == 8, "guest rack grows from shared upgrade count even when host rack is unchanged");
+
+var timerTeam = new TeamPlay(3, "FORT", new[] { 1, 2 }) { WaveTimer = 18, WaveTimerBy = 2, WaveTimerId = 9 };
+var decTimerTeam = TeamPlay.Decode(timerTeam.Encode());
+Check(decTimerTeam.WaveTimer == 18 && decTimerTeam.WaveTimerBy == 2 && decTimerTeam.WaveTimerId == 9,
+    "TeamPlay roundtrips WaveTimerId token");
 
 sealed class FlakyProgress : IProgressSink
 {

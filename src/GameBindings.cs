@@ -145,6 +145,7 @@ internal static class GameBindings
     public static readonly Func<Vector3, Building> GcBuildingAt = MakeMethod<Func<Vector3, Building>>(typeof(GameController), "BuildingAt", typeof(Vector3));
     public static readonly Func<GameController, Vector2Int, int, bool> GcFootprintValid = MakeMethod<Func<GameController, Vector2Int, int, bool>>(typeof(GameController), "FootprintValid", typeof(Vector2Int), typeof(int));
     public static readonly Func<int, int> GcUpgradeCost = MakeMethod<Func<int, int>>(typeof(GameController), "UpgradeCost", typeof(int));
+    public static readonly Func<int, int> GcOreBuffCost = MakeMethod<Func<int, int>>(typeof(GameController), "OreBuffCost", typeof(int));
     public static readonly Func<GameController, int, int> GcHarvestUpgCost = MakeMethod<Func<GameController, int, int>>(typeof(GameController), "HarvestUpgCost", typeof(int));
     public static readonly Action<GameController, int> GcApplyCard = MakeMethod<Action<GameController, int>>(typeof(GameController), "ApplyCard", typeof(int));
     public static readonly Action<GameController, int> GcRerollCard = MakeMethod<Action<GameController, int>>(typeof(GameController), "RerollCard", typeof(int));

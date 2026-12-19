@@ -13,7 +13,7 @@ internal interface IChannel : IDisposable
     ulong Account { get; }
     bool Ready { get; }
     void Send(string line);
-    void Snapshot(string line);
+    bool Snapshot(string line);
     void Receive(Action<string> handle);
 }
 
@@ -66,8 +66,7 @@ internal sealed class Lan : IDisposable
         {
             var now = DateTime.UtcNow;
             if (snapshot == lastSnapshot && (now - snapshotSent).TotalSeconds < 1) return;
-            if (Link is TcpChannel tcp && tcp.Writing) return;
-            Link.Snapshot(snapshot);
+            if (!Link.Snapshot(snapshot)) return;
             lastSnapshot = snapshot;
             snapshotSent = now;
         }
@@ -130,12 +129,13 @@ internal sealed class Lan : IDisposable
             return frame;
         }
 
-        public void Snapshot(string line)
+        public bool Snapshot(string line)
         {
-            if (Writing) return;
+            if (Writing) return false;
             writing?.GetAwaiter().GetResult();
             var frame = BuildFrame(line, SteamWire.MaxRaw);
             writing = Client.GetStream().WriteAsync(frame, 0, frame.Length);
+            return true;
         }
 
         public void Dispose() => Client.Close();
@@ -343,7 +343,7 @@ internal sealed class Lan : IDisposable
         var peer = peers[0];
         if (!hello && peer.Link.Ready)
         {
-            peer.Link.Send("SK9|" + code + "|" + secret + "|" + (Me == 0 ? "" : Room.Session));
+            peer.Link.Send("SK10|" + code + "|" + secret + "|" + (Me == 0 ? "" : Room.Session));
             hello = true;
             lastSent = DateTime.UtcNow;
             Trace?.Invoke("Room handshake sent.");
@@ -378,7 +378,7 @@ internal sealed class Lan : IDisposable
     int Admit(Peer peer, string line)
     {
         var f = line.Split('|');
-        if (f.Length != 4 || f[0] != "SK9" || f[1] != code || !Guid.TryParseExact(f[2], "N", out _) ||
+        if (f.Length != 4 || f[0] != "SK10" || f[1] != code || !Guid.TryParseExact(f[2], "N", out _) ||
             (f[3] != "" && f[3] != Room.Session)) return 0;
         // Steam identifies the connection. Never trust a Steam ID in a packet.
         if (Steam && peer.Link.Account == 0) return 0;

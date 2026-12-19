@@ -221,7 +221,7 @@ internal sealed class Board
         var b = new Board { Run = r.ReadInt32(), Seq = r.ReadInt32(), Players = Count(r,Room.MaxPlayers), Wave = r.ReadInt32(),
             RackCapacity = Count(r, 45), Wood = r.ReadInt32(), Ore = r.ReadInt32(), Crystal = r.ReadInt32(),
             RackUpgrades = r.ReadInt32(), HarvestUpgrades = r.ReadInt32(), CrystalUpgrades = r.ReadInt32(),
-            CombatTime = Number(r), Duration = Number(r), Choice=r.ReadString(), Team=Block(r,524288) };
+            CombatTime = Number(r), Duration = Number(r), Choice=r.ReadString(), Team=Block(r,2097152) };
         if (b.Players < 1 || b.Choice.Length>512) throw new InvalidDataException();
         for (int k = Count(r,26); k > 0; k--)
             b.Letters.Add(r.ReadChar(), (r.ReadString(), Number(r),r.ReadInt32()));
@@ -257,7 +257,7 @@ internal sealed class Board
         b.HintPaid = Math.Max(0, r.ReadInt32());
         while (r.ReadBoolean())
         {
-            if (b.Hand.Count >= 1024) throw new InvalidDataException();
+            if (b.Hand.Count >= 4096) throw new InvalidDataException();
             b.Hand.Add(ItemState.Read(r));
         }
         if (stream.Position != stream.Length) throw new InvalidDataException();

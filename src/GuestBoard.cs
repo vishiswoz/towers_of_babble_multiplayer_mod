@@ -178,6 +178,8 @@ public sealed partial class Plugin
                 try
                 {
                     GameBindings.GcHintsUsed(game) = Math.Max(0, b.HintsUsed - 1);
+                    // Restore pre-debit crystals so native UIHint's CanHint check passes even on the last crystals.
+                    amounts["crystal"] = b.Crystal + b.HintPaid;
                     game.UIHint();
                 }
                 finally

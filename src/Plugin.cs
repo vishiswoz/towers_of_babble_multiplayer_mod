@@ -13,7 +13,7 @@ using UnityEngine;
 
 namespace SharedKingdom;
 
-[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.9.1")]
+[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.9.2")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     static Plugin instance;
@@ -201,16 +201,21 @@ public sealed partial class Plugin : BaseUnityPlugin
     static void TeamCanBuyRackUpgrade(GameController __instance, ref bool __result)
     {
         if (__result || Guest || ActivePlayers <= 1 || __instance.RackCapacity < 45 || !AnyGuestBelowRackCap()) return;
+        var p = instance;
+        if (!p || !p.waves || !p.waves.InPrep || p.waves.GameOver) return;
         if (__instance.ChoiceModalOpen || GameBindings.GcQuestClaim(__instance) != null || EscapeMenu.Open) return;
-        int cost = Price(GameBindings.GcUpgradeCost(GameBindings.GcRackUpgrades(__instance)));
+        // GcUpgradeCost already includes the ScalePrice postfix.
+        int cost = GameBindings.GcUpgradeCost(GameBindings.GcRackUpgrades(__instance));
         if (__instance.Store.Get("wood") >= cost) __result = true;
     }
 
     static bool TeamBuyRackUpgrade(GameController __instance)
     {
         if (Guest || ActivePlayers <= 1 || __instance.RackCapacity < 45 || !AnyGuestBelowRackCap()) return true;
+        var p = instance;
+        if (!p || !p.waves || !p.waves.InPrep || p.waves.GameOver) return false;
         int upgrades = GameBindings.GcRackUpgrades(__instance);
-        int cost = Price(GameBindings.GcUpgradeCost(upgrades));
+        int cost = GameBindings.GcUpgradeCost(upgrades);
         if (!__instance.Store.Take("wood", cost)) return false;
         GameBindings.GcRackUpgrades(__instance) = upgrades + 1;
         return false;
@@ -249,6 +254,8 @@ public sealed partial class Plugin : BaseUnityPlugin
         if (p && p.forceStartWave) return true;
         if (p && p.guestScene) { p.Vote(); return false; }
         if (!p || p.lan == null || !p.lan.Hosting || LevelContext.TutorialLevel) return true;
+        if (p.hands.Count == 0 || p.lan.Room.Seats.Count < 2) return true;
+        if (!__instance.CanStartWave) return true;
         // These modes chain waves automatically without a planning break.
         if (__instance.DangerMode || __instance.Endless) return true;
         p.Observe();
@@ -262,7 +269,8 @@ public sealed partial class Plugin : BaseUnityPlugin
         {
             p.waveTimerEnd = default;
             p.waveTimerBy = 0;
-            if (p.lan.Room.Team != null) p.lan.Room.Team.WaveTimer = p.lan.Room.Team.WaveTimerBy = 0;
+            if (p.lan.Room.Team != null)
+                p.lan.Room.Team.WaveTimer = p.lan.Room.Team.WaveTimerBy = p.lan.Room.Team.WaveTimerId = 0;
             p.lan.Room.Reset();
             return true;
         }
@@ -271,6 +279,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             p.waveTimerEnd = DateTime.UtcNow.AddSeconds(30);
             p.waveTimerBy = 1;
             p.waveTimerId++;
+            if (p.lan.Room.Team != null) p.lan.Room.Team.WaveTimerId = p.waveTimerId;
             p.Toast("Wave starting in 30s. Teammates can Ready up or Cancel.");
         }
         else
@@ -296,6 +305,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         {
             lan.Room.Team.WaveTimer = 0;
             lan.Room.Team.WaveTimerBy = 0;
+            lan.Room.Team.WaveTimerId = 0;
         }
         Toast($"P{byPlayer} cancelled the wave timer.");
     }
@@ -308,17 +318,18 @@ public sealed partial class Plugin : BaseUnityPlugin
         return EscapeMenu.Open || anyDraftOpen || GameBindings.GcQuestClaim(game) != null;
     }
 
-    void UpdateWaveTimer()
+    bool UpdateWaveTimer()
     {
         var team = lan?.Room.Team;
-        if (team == null || hands.Count == 0 || !waves || !game) return;
-        if (!waves.InPrep || waves.GameOver || waves.DangerMode || waves.Endless)
+        if (team == null || hands.Count == 0 || !waves || !game) return false;
+        if (!waves.InPrep || waves.GameOver || waves.DangerMode || waves.Endless || !waves.CanStartWave)
         {
             waveTimerEnd = default;
             waveTimerBy = 0;
             team.WaveTimer = 0;
             team.WaveTimerBy = 0;
-            return;
+            team.WaveTimerId = 0;
+            return false;
         }
         bool modalBlocked = AnyTeamModalBlocked() || !AllConnectedLoaded;
         if (lan.Room.Unanimous && !modalBlocked)
@@ -327,11 +338,12 @@ public sealed partial class Plugin : BaseUnityPlugin
             waveTimerBy = 0;
             team.WaveTimer = 0;
             team.WaveTimerBy = 0;
+            team.WaveTimerId = 0;
             lan.Room.Reset();
             forceStartWave = true;
             try { GameBindings.WmStartWave(waves); }
             finally { forceStartWave = false; }
-            return;
+            return true;
         }
         int firstReady = 0;
         foreach (var pair in lan.Room.Seats)
@@ -344,7 +356,8 @@ public sealed partial class Plugin : BaseUnityPlugin
             waveTimerBy = 0;
             team.WaveTimer = 0;
             team.WaveTimerBy = 0;
-            return;
+            team.WaveTimerId = 0;
+            return false;
         }
         if (waveTimerEnd == default)
         {
@@ -359,20 +372,24 @@ public sealed partial class Plugin : BaseUnityPlugin
             {
                 team.WaveTimer = 1;
                 team.WaveTimerBy = waveTimerBy;
-                return;
+                team.WaveTimerId = waveTimerId;
+                return false;
             }
             waveTimerEnd = default;
             waveTimerBy = 0;
             team.WaveTimer = 0;
             team.WaveTimerBy = 0;
+            team.WaveTimerId = 0;
             lan.Room.Reset();
             forceStartWave = true;
             try { GameBindings.WmStartWave(waves); }
             finally { forceStartWave = false; }
-            return;
+            return true;
         }
         team.WaveTimer = Math.Min(30, Math.Max(1, (int)Math.Ceiling(remaining)));
         team.WaveTimerBy = waveTimerBy;
+        team.WaveTimerId = waveTimerId;
+        return false;
     }
 
     void Observe(bool process = false)
@@ -416,20 +433,29 @@ public sealed partial class Plugin : BaseUnityPlugin
         bool resolved = SyncGuests(process);
         if (waves.DisplayWave != lastPublishedWave || waves.InPrep != lastPublishedPrep || hostRack != lastPublishedHostRack)
             resolved = true;
-        if (process && hands.Count > 0)
+        if (process)
         {
             if (PumpQueuedRelicDrafts()) resolved = true;
-            UpdateWaveTimer();
-            if (resolved || Time.realtimeSinceStartup >= nextBroadcast)
+            if (hands.Count > 0)
             {
-                lastPublishedWave = waves.DisplayWave;
-                lastPublishedPrep = waves.InPrep;
-                lastPublishedHostRack = hostRack;
-                PublishBoard();
-                if (publishedRun != run)
+                if (UpdateWaveTimer())
                 {
-                    publishedRun = run;
-                    Logger.LogInfo($"Publishing {LevelContext.SeedWord} run {run} for {hands.Count} guests.");
+                    // Re-observe immediately so Room.Prep/Wave matches the newly started combat frame.
+                    hostRack = new string(game.RackTiles.ToArray()).ToUpperInvariant();
+                    lan.Room.Observe(LevelContext.SeedWord ?? "", waves.DisplayWave, waves.InPrep, hostRack);
+                    resolved = true;
+                }
+                if (resolved || Time.realtimeSinceStartup >= nextBroadcast)
+                {
+                    lastPublishedWave = waves.DisplayWave;
+                    lastPublishedPrep = waves.InPrep;
+                    lastPublishedHostRack = hostRack;
+                    PublishBoard();
+                    if (publishedRun != run)
+                    {
+                        publishedRun = run;
+                        Logger.LogInfo($"Publishing {LevelContext.SeedWord} run {run} for {hands.Count} guests.");
+                    }
                 }
             }
         }

@@ -345,7 +345,7 @@ internal sealed class Room
     public string Snapshot(int id)
     {
         var mine = Seats[id];
-        return string.Join("|", "SK9", id, mine.Revision, Level, Wave, Prep ? 1 : 0, mine.Rack,
+        return string.Join("|", "SK10", id, mine.Revision, Level, Wave, Prep ? 1 : 0, mine.Rack,
             string.Join(",", Seats.Select(k => Roster(k.Key, k.Value))),
             mine.Pending, mine.Feedback, Level == "" ? "" : Resources, Level == "" ? "" : mine.Frame, Outcome, Awards?.Encode(mine.RunLoadout) ?? "",
             Session, Team?.Encode() ?? "", Selection, Preview);
@@ -354,7 +354,7 @@ internal sealed class Room
     public int Read(string line, bool deferAwards = false)
     {
         var p = line.Split('|');
-        if (p.Length != 18 || p[0] != "SK9") throw new FormatException("Incompatible room");
+        if (p.Length != 18 || p[0] != "SK10") throw new FormatException("Incompatible room");
         if(!Guid.TryParseExact(p[14],"N",out _)) throw new FormatException("Invalid session");
         Session=p[14];
         Team=p[15]=="" ? null : TeamPlay.Decode(p[15]);

@@ -105,14 +105,16 @@ internal sealed class SteamChannel : IChannel
             }
         }
     }
-    public void Snapshot(string line)
+    public bool Snapshot(string line)
     {
         var status=new SteamNetConnectionRealTimeStatus_t();
         var lane=new SteamNetConnectionRealTimeLaneStatus_t();
         if(Net.GetConnectionRealTimeStatus(socket,ref status,0,ref lane)!=EResult.k_EResultOK)
             throw new IOException("Steam connection lost.");
         // Skip obsolete updates when a slower connection is still sending.
-        if(status.m_cbPendingReliable==0) Send(line);
+        if(status.m_cbPendingReliable!=0) return false;
+        Send(line);
+        return true;
     }
     public void Send(string line)=>SteamWire.Encode(line,SendPacket);
 

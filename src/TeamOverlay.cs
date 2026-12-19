@@ -227,12 +227,12 @@ public sealed partial class Plugin
                 else lan.Command("+");
             }
             if (ActionButton(new Rect(x + 208, y + 56, 176, 26), "Cancel timer", new Color32(128, 36, 36, 255), nativeRed, paper, 13))
-                lan.CancelWave();
+                lan.CancelWave(team.Run, lan.Room.Wave, team.WaveTimerId);
         }
         else
         {
             if (ActionButton(new Rect(x + 95, y + 56, 210, 26), "Cancel wave timer", new Color32(128, 36, 36, 255), nativeRed, paper, 13))
-                lan.CancelWave();
+                lan.CancelWave(team.Run, lan.Room.Wave, team.WaveTimerId);
         }
     }
 

@@ -145,6 +145,7 @@ public sealed partial class Plugin
     void ReleaseDisconnectedSeat(int seatId)
     {
         if (lan?.Hosting != true || !lan.Room.Seats.TryGetValue(seatId, out var seat) || seat.Connected) return;
+        int oldPlayers = Math.Max(1, ActivePlayers);
         TakeOverBuildings(seatId);
         hands.Remove(seatId);
         bags.Remove(seatId);
@@ -155,7 +156,25 @@ public sealed partial class Plugin
         guestHintPaid.Remove(seatId);
         guestPrimaryUsed.Remove(seatId);
         lan.Room.ReleaseSeat(seatId);
-        if (prices != null) prices.SetPlayers(Math.Max(1, lan.Room.Seats.Count));
+        int newPlayers = Math.Max(1, lan.Room.Seats.Count);
+        if (prices != null) prices.SetPlayers(newPlayers);
+        if (newPlayers < oldPlayers)
+        {
+            foreach (var node in ResourceNode.All)
+            {
+                if (!node || node.amount <= 0) continue;
+                node.amount = Math.Max(1, (int)Math.Round(node.amount * (double)newPlayers / oldPlayers));
+                GameBindings.RnRefreshLabel(node);
+            }
+        }
+        if (newPlayers < 2)
+        {
+            waveTimerEnd = default;
+            waveTimerBy = 0;
+            lan.Room.Reset();
+            if (lan.Room.Team != null)
+                lan.Room.Team.WaveTimer = lan.Room.Team.WaveTimerBy = lan.Room.Team.WaveTimerId = 0;
+        }
         if (waves) GameBindings.WmUpdateIndicators(waves);
         nextBroadcast = 0;
         Logger.LogInfo($"Released disconnected seat P{seatId}. Active scaling is now {ActivePlayers}x.");
@@ -297,7 +316,8 @@ public sealed partial class Plugin
             {
                 GameBindings.GcPrimaryUsed(game) = guestPrimaryUsed.TryGetValue(id, out bool pu) && pu;
                 WithPlayerTalents(id, () =>
-                    QuestsFor(id).WithQuests(() => { ok = hand.Submit(game, command, true); }));
+                    QuestsFor(id).WithQuests(() =>
+                        DraftFor(id).WithDraft(game, () => { ok = hand.Submit(game, command, true); })));
                 guestPrimaryUsed[id] = GameBindings.GcPrimaryUsed(game);
                 if (ok) guestHintPaid[id] = 0;
                 return ok;
@@ -366,7 +386,7 @@ public sealed partial class Plugin
                             rack.RemoveAt(idx);
                         }
                         if (!game.CanRerollRack) return;
-                        WithPlayerTalents(id, () => game.UIRerollRack());
+                        WithPlayerTalents(id, () => DraftFor(id).WithDraft(game, () => game.UIRerollRack()));
                         guestRerollCost[id] = GameBindings.GcRerollCost(game);
                         ok = true;
                     }
@@ -418,7 +438,7 @@ public sealed partial class Plugin
     {
         if (cmd == "!buy_ore")
         {
-            if (game.ChoiceModalOpen || game.Store.Get("ore") < game.NextOreUpgradeCost) return false;
+            if (game.ChoiceModalOpen || game.Store.Get("ore") < GameBindings.GcOreBuffCost(GameBindings.GcTowerUpgrades(game))) return false;
             Call(game, "OpenCards", false, false);
             return GameBindings.GcCardOpen(game);
         }

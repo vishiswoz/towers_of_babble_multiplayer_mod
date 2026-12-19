@@ -256,7 +256,7 @@ public sealed partial class Plugin
         {
             if (__instance.CanBuyCrystalUpgrade) instance.SendAction("!buy_crystal");
         }
-        else if (__instance.Store.Get("ore") >= __instance.NextOreUpgradeCost)
+        else if (__instance.Store.Get("ore") >= GameBindings.GcOreBuffCost(GameBindings.GcTowerUpgrades(__instance)))
         {
             instance.SendAction("!buy_ore");
         }

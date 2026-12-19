@@ -202,7 +202,7 @@ public sealed partial class Plugin
         // Preserve row objects while the native stats panel is inspecting them.
         var rows = StaticField<List<MatchStats.Row>>(typeof(MatchStats), "_rows");
         var byId = StaticField<Dictionary<int, MatchStats.Row>>(typeof(MatchStats), "_byId");
-        int rowCount = Board.Count(r, 4096);
+        int rowCount = Board.Count(r, 16384);
         rows.Clear();
         for (int i = 0; i < rowCount; i++)
         {
