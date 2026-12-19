@@ -31,11 +31,12 @@ internal static class SteamInvite
 internal sealed class SteamWire
 {
     public const int Chunk = 240 * 1024;
+    public const int MaxRaw = 4 * 1024 * 1024;
     readonly int limit;
     readonly MemoryStream pending = new MemoryStream();
     readonly byte[] scratch = new byte[8192];
 
-    public SteamWire(bool guest) { limit = guest ? 1024 * 1024 : 1024; }
+    public SteamWire(bool guest) { limit = guest ? MaxRaw : 1024; }
 
     public static byte[] CompressFrame(byte[] raw, out byte flag)
     {
@@ -70,7 +71,7 @@ internal sealed class SteamWire
     public static void Encode(string line, Action<byte[]> send)
     {
         var raw = Encoding.ASCII.GetBytes(line);
-        if (raw.Length == 0 || raw.Length > 1024 * 1024) throw new InvalidDataException("Invalid room frame length");
+        if (raw.Length == 0 || raw.Length > MaxRaw) throw new InvalidDataException("Invalid room frame length");
         var data = CompressFrame(raw, out byte flag);
         for (int offset = 0; offset < data.Length; offset += Chunk)
         {

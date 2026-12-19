@@ -1,4 +1,4 @@
-# Shared Kingdom (0.8.5)
+# Shared Kingdom (0.9.0)
 
 Steam and LAN co-op for 2–4 players in *Towers of Babble*. Every player must have the same mod and game version installed.
 
@@ -7,7 +7,7 @@ Steam and LAN co-op for 2–4 players in *Towers of Babble*. Every player must h
 1. Close *Towers of Babble*.
 2. In Steam, right-click **Towers of Babble** → **Manage** → **Browse local files**.
 3. If BepInEx is not installed yet, extract [BepInEx 5 (Windows x64)](https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x64_5.4.23.6.zip) into the folder containing `TowersOfBabble.exe`.
-4. Download `SharedKingdom-0.8.5.zip` from [GitHub Releases](https://github.com/vishiswoz/towers_of_babble_multiplayer_mod/releases/latest) and extract it into that same folder, merging the `BepInEx` folders and replacing the old DLL if prompted.
+4. Download `SharedKingdom-0.9.0.zip` from [GitHub Releases](https://github.com/vishiswoz/towers_of_babble_multiplayer_mod/releases/latest) and extract it into that same folder, merging the `BepInEx` folders and replacing the old DLL if prompted.
 5. Launch the game through Steam and click **Multiplayer** below the Librarian Card.
 
 To uninstall, close the game and delete `BepInEx/plugins/SharedKingdom/SharedKingdom.dll`.
@@ -37,20 +37,20 @@ Press **F8** at any time to open or hide the room panel.
 - **Independent draft UI, quests, hints, & rerolls:** Each player gets their own Major and Minor quests as well as independent rolls in the game's native draft screen for Relics, Ore/Crystal upgrades, and Quest rewards—while every claimed reward still benefits the whole team. Rack rerolls and letter hints also track their cost escalation individually per player.
 
 ### 5. Reconnects, victory, and solo progress
-- **Reconnects:** Dropped guests can reconnect automatically or via **F8 → Reconnect now** (or a fresh Steam invite). Their seat, rack, inventory, and buildings stay reserved while the team continues playing. If someone leaves permanently, the host can click **Take over P#'s buildings** in **F8**.
+- **Reconnects:** Dropped guests can reconnect automatically or via **F8 → Reconnect now** (or a fresh Steam invite). Their seat, rack, inventory, and buildings stay reserved while the team continues playing. If someone leaves permanently, the host can click **Take over P#'s buildings** or **Release P#'s seat** in **F8** to transfer their buildings and drop scaling to the remaining players.
 - **Victory & Endless:** After winning, guests stay on the results screen so the host can click **Continue Endless** without reloading.
 - **Solo saves:** Victories unlock the level word and award rank points/mastery on each connected player's local solo save. Wait for **Solo save confirmed** next to each guest in **F8** before closing the room. Official online leaderboards are disabled during co-op runs.
 
 ## Co-op Balance
 
-| Starting players | Paid upgrade/reroll prices | Ordinary enemy counts |
-| --- | ---: | ---: |
-| 1 | 1× | 1× |
-| 2 | 2× | 1.25× |
-| 3 | 3× | 1.50× |
-| 4 | 4× | 1.75× |
+| Active players | Paid prices | All enemies | Base build cap | Resource node amounts |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 1× | 1× | 1× | 1× |
+| 2 | 2× | 2× | 2× | 2× |
+| 3 | 3× | 3× | 3× | 3× |
+| 4 | 4× | 4× | 4× | 4× |
 
-Bosses, special waves, enemy stats, and rack-clear rewards (`10` wood / `10` ore / `5` crystal) keep their normal values.
+Rack-clear rewards (`10` wood / `10` ore / `5` crystal) keep their normal values per player, and each player's personal talents apply to their own buildings/rack while Row 2 starting resources are summed into the shared starting pool.
 
 ## Building from Source
 

@@ -48,7 +48,8 @@ public sealed partial class Plugin
         discoveries.Clear();
         lan.Room.Team = new TeamPlay(run, LevelContext.SeedWord, lan.Room.Seats.Keys);
         lan.Room.DescribePreview = DescribePreview;
-        lan.Room.OnCancelWave = CancelWaveTimer;
+        lan.Room.OnCancelWave = id => CancelWaveTimer(id);
+        lan.Room.OnCancelWaveToken = CancelWaveTimer;
         lan.Room.OnDraftPick = (id, opt) =>
         {
             if (lan.Room.Team != null) ExecuteTeamChoice(lan.Room.Team, opt, id);
@@ -162,9 +163,9 @@ public sealed partial class Plugin
         {
             int before=receipt.Points;
             bool applied=receipt.Apply(a,localProgress);
-            if(applied) Checkpoint(before!=receipt.Points || cleared!=receipt.Cleared);
+            if(applied || saveWarning) Checkpoint(saveWarning || before!=receipt.Points || cleared!=receipt.Cleared);
             bool confirm=receipt.Cleared && a.Points==receipt.Points && a.Points>confirmedPoints;
-            if(!saveWarning && receipt.Cleared && (!cleared || confirm))
+            if(receipt.Cleared && (saveWarning || !cleared || confirm))
             {
                 SaveFile.Save();
                 if(StaticField<bool>(typeof(SaveFile),"_dirty") || !VerifyLocalClear(a.Level))
@@ -176,9 +177,12 @@ public sealed partial class Plugin
                     lan.ConfirmSave(a);
                 }
             }
+            if(saveWarning && StaticField<bool>(typeof(SaveFile),"_dirty")) return;
+            saveWarning=false;
         }
         catch(Exception error)
         {
+            if(saveWarning) return;
             Logger.LogError("Could not apply local co-op progress: "+error);
             saveWarning=true;
             Toast("Local progress could not be saved. Check the BepInEx log.");

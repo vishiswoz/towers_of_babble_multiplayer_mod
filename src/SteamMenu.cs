@@ -11,8 +11,8 @@ public sealed partial class Plugin
 {
     Callback<GameRichPresenceJoinRequested_t> joinRequest;
     Callback<NewUrlLaunchParameters_t> launchRequest;
-    string inviteKey, pendingKey;
-    ulong pendingHost;
+    string inviteKey;
+    (ulong host, string key) pendingInvite;
     bool lanForm, friends;
     Vector2 friendScroll;
     int observedRejoins;
@@ -44,25 +44,26 @@ public sealed partial class Plugin
                 QueueInvite(e.m_rgchConnect, e.m_steamIDFriend.m_SteamID));
             launchRequest = Callback<NewUrlLaunchParameters_t>.Create(_ => ReadSteamLaunch());
             QueueInvite(Environment.CommandLine, 0);
-            if (pendingHost == 0) ReadSteamLaunch();
+            if (pendingInvite.host == 0) ReadSteamLaunch();
         }
         if (lan != null)
         {
+            pendingInvite = default;
             if (status == InviteSent)
                 foreach (var seat in lan.Room.Seats.Values)
                     if (seat.Connected && seat.Identity == invitedIdentity) { status = ""; break; }
             return;
         }
-        if (pendingHost == 0 || IntroCinematic.Active || InSteamTutorial || LevelContext.InLevel) return;
-        ulong user = pendingHost;
-        pendingHost = 0;
+        if (pendingInvite.host == 0 || IntroCinematic.Active || InSteamTutorial || LevelContext.InLevel) return;
+        var (user, key) = pendingInvite;
+        pendingInvite = default;
         if (SteamFriends.GetFriendRelationship(new CSteamID(user)) != EFriendRelationship.k_EFriendRelationshipFriend)
         {
             visible = true;
             status = "Only Steam friends can join a Steam room.";
             return;
         }
-        OpenSteam(user, pendingKey);
+        OpenSteam(user, key);
     }
 
     void QueueInvite(string text, ulong sender)
@@ -76,7 +77,7 @@ public sealed partial class Plugin
                 if (lan == null)
                 {
                     visible = true;
-                    status = "Incompatible invitation. Update both players to Shared Kingdom 0.8.5.";
+                    status = "Incompatible invitation. Update both players to Shared Kingdom 0.9.0.";
                 }
             }
             return;
@@ -93,9 +94,14 @@ public sealed partial class Plugin
             else { visible = true; status = "Leave this room before accepting a new invite."; }
             return;
         }
+        if (pendingInvite.host != 0)
+        {
+            if (pendingInvite.host != user || pendingInvite.key != key)
+                Logger.LogInfo("Ignored another Steam invitation while a join is pending.");
+            return;
+        }
         Logger.LogInfo("Steam invitation received. Waiting for the main menu.");
-        pendingHost = user;
-        pendingKey = key;
+        pendingInvite = (user, key);
     }
 
     void OpenSteam(ulong user, string key)

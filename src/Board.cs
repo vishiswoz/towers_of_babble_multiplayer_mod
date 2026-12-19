@@ -102,6 +102,8 @@ internal sealed class Board
     public byte[] Draft = Array.Empty<byte>();
     public byte[] Quests = Array.Empty<byte>();
     public string Choice = "";
+    public int Seq;
+    public int HintsUsed, HintPaid;
     public int Run, Players, Wave, RackCapacity, Wood, Ore, Crystal, RackUpgrades, HarvestUpgrades, CrystalUpgrades, Reroll;
     public readonly List<Shot> Shots = new List<Shot>();
     public float CombatTime, Duration;
@@ -123,7 +125,7 @@ internal sealed class Board
     {
         using var stream = new MemoryStream();
         using var w = new BinaryWriter(stream, Encoding.UTF8, true);
-        w.Write(Run); w.Write(Players); w.Write(Wave); w.Write(RackCapacity);
+        w.Write(Run); w.Write(Seq); w.Write(Players); w.Write(Wave); w.Write(RackCapacity);
         w.Write(Wood); w.Write(Ore); w.Write(Crystal);
         w.Write(RackUpgrades); w.Write(HarvestUpgrades); w.Write(CrystalUpgrades);
         w.Write(CombatTime); w.Write(Duration); w.Write(Choice); Block(w, Team);
@@ -162,7 +164,7 @@ internal sealed class Board
         return stream.ToArray();
     }
 
-    public static string EncodeForGuest(byte[] shared, IEnumerable<ItemState> personal, int reroll = 0, byte[] draft = null, byte[] quests = null, int rackCapacity = -1)
+    public static string EncodeForGuest(byte[] shared, IEnumerable<ItemState> personal, int reroll = 0, byte[] draft = null, byte[] quests = null, int rackCapacity = -1, int hintsUsed = 0, int hintPaid = 0)
     {
         using var stream = new MemoryStream(shared.Length + (draft?.Length ?? 0) + (quests?.Length ?? 0) + 256);
         using var w = new BinaryWriter(stream, Encoding.UTF8, true);
@@ -171,13 +173,15 @@ internal sealed class Board
         Block(w, draft);
         Block(w, quests);
         w.Write(rackCapacity);
+        w.Write(Math.Max(0, hintsUsed));
+        w.Write(Math.Max(0, hintPaid));
         foreach (var item in personal) { w.Write(true); item.Write(w); }
         w.Write(false);
         w.Flush();
         return Convert.ToBase64String(stream.GetBuffer(), 0, (int)stream.Length);
     }
 
-    public string Encode(IEnumerable<ItemState> personal) => EncodeForGuest(EncodeShared(), personal, Reroll, Draft, Quests, RackCapacity);
+    public string Encode(IEnumerable<ItemState> personal) => EncodeForGuest(EncodeShared(), personal, Reroll, Draft, Quests, RackCapacity, HintsUsed, HintPaid);
 
     internal static void WriteStats(BinaryWriter w, Dictionary<string,float> stats)
     {
@@ -214,7 +218,7 @@ internal sealed class Board
     {
         using var stream = new MemoryStream(Convert.FromBase64String(payload));
         using var r = new BinaryReader(stream);
-        var b = new Board { Run = r.ReadInt32(), Players = Count(r,Room.MaxPlayers), Wave = r.ReadInt32(),
+        var b = new Board { Run = r.ReadInt32(), Seq = r.ReadInt32(), Players = Count(r,Room.MaxPlayers), Wave = r.ReadInt32(),
             RackCapacity = Count(r, 45), Wood = r.ReadInt32(), Ore = r.ReadInt32(), Crystal = r.ReadInt32(),
             RackUpgrades = r.ReadInt32(), HarvestUpgrades = r.ReadInt32(), CrystalUpgrades = r.ReadInt32(),
             CombatTime = Number(r), Duration = Number(r), Choice=r.ReadString(), Team=Block(r,524288) };
@@ -249,6 +253,8 @@ internal sealed class Board
             if (personalRackCap > 45) throw new InvalidDataException();
             b.RackCapacity = personalRackCap;
         }
+        b.HintsUsed = Math.Max(0, r.ReadInt32());
+        b.HintPaid = Math.Max(0, r.ReadInt32());
         while (r.ReadBoolean())
         {
             if (b.Hand.Count >= 1024) throw new InvalidDataException();

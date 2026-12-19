@@ -92,6 +92,7 @@ internal sealed class Room
     public Action<int,int,bool,MapPointer> DescribePreview { get; set; }
     public Action<RunAwards> OnAwards;
     public Action<int> OnCancelWave;
+    public Action<int, int, int, int> OnCancelWaveToken;
     public Action<int, int> OnDraftPick;
     public Action<int, int> OnSlotClaim;
     public bool Unanimous => Prep && Seats.Count >= 2 && Seats.Values.All(s => !s.Connected || (s.Ready && s.Pending == ""));
@@ -125,6 +126,14 @@ internal sealed class Room
         if (!Locked) Seats.Remove(id);
         else { seat.Connected = false; seat.LoadedRun = 0; }
         ResetSeat(id);
+    }
+
+    public bool ReleaseSeat(int id)
+    {
+        if (id <= 1 || !Seats.TryGetValue(id, out var seat) || seat.Connected) return false;
+        Team?.Remove(id);
+        Seats.Remove(id);
+        return true;
     }
 
     public void ResetSeat(int id)
@@ -182,9 +191,10 @@ internal sealed class Room
         return true;
     }
 
-    public static bool CanHold(string rack, string held)
+    public static bool CanHold(string rack, string held, bool allowFull = false)
     {
-        if (string.IsNullOrEmpty(held) || held.Length >= rack.Length || held.Length > 32) return false;
+        if (string.IsNullOrEmpty(held) || held.Length > 45 || held.Length > rack.Length ||
+            (!allowFull && held.Length == rack.Length)) return false;
         foreach (char c in held)
         {
             int index = rack.IndexOf(c);
@@ -209,9 +219,18 @@ internal sealed class Room
             guest.SavedPoints=Awards.Points;
             return;
         }
-        if (message == "!cancel_wave")
+        if (message == "!cancel_wave" || message.StartsWith("!cancel_wave|", StringComparison.Ordinal))
         {
-            if (Prep) OnCancelWave?.Invoke(id);
+            if (!Prep) return;
+            int run = 0, wave = 0, timerId = 0;
+            if (message != "!cancel_wave")
+            {
+                var token = message.Split('|');
+                if (token.Length != 4 || !int.TryParse(token[1], out run) ||
+                    !int.TryParse(token[2], out wave) || !int.TryParse(token[3], out timerId)) return;
+            }
+            if (OnCancelWaveToken != null) OnCancelWaveToken(id, run, wave, timerId);
+            else OnCancelWave?.Invoke(id);
             return;
         }
         if (message.StartsWith("!draft,", StringComparison.Ordinal))
@@ -284,13 +303,13 @@ internal sealed class Room
         if (cmd.StartsWith("!roll,", StringComparison.Ordinal))
         {
             string held = cmd.Substring(6);
-            return held.Length >= 1 && held.Length <= 32 && held.All(c => c >= 'A' && c <= 'Z');
+            return held.Length >= 1 && held.Length <= 45 && held.All(c => c >= 'A' && c <= 'Z');
         }
         foreach (var prefix in new[] { "!quest,", "!relic_pick,", "!card_pick,", "!card_reroll,",
             "!letter_pick,", "!letter_reroll,", "!qcard_pick,", "!qcard_reroll," })
         {
             if (cmd.StartsWith(prefix, StringComparison.Ordinal))
-                return int.TryParse(cmd.Substring(prefix.Length), out int idx) && idx >= 0 && idx < 64;
+                return int.TryParse(cmd.Substring(prefix.Length), out int idx) && idx >= 0 && idx < 16;
         }
         return false;
     }
@@ -332,7 +351,7 @@ internal sealed class Room
             Session, Team?.Encode() ?? "", Selection, Preview);
     }
 
-    public int Read(string line)
+    public int Read(string line, bool deferAwards = false)
     {
         var p = line.Split('|');
         if (p.Length != 18 || p[0] != "SK9") throw new FormatException("Incompatible room");
@@ -368,7 +387,7 @@ internal sealed class Room
         if(!Word(Preview)) throw new FormatException("Invalid preview");
         Outcome = p[12];
         Awards = p[13].Length==0 ? null : RunAwards.Decode(p[13]);
-        if(Awards!=null) OnAwards?.Invoke(Awards);
+        if(!deferAwards && Awards!=null) OnAwards?.Invoke(Awards);
         return id;
     }
 }

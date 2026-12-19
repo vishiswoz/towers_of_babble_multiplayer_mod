@@ -13,7 +13,7 @@ using UnityEngine;
 
 namespace SharedKingdom;
 
-[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.8.5")]
+[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.9.0")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     static Plugin instance;
@@ -24,11 +24,13 @@ public sealed partial class Plugin : BaseUnityPlugin
     GameController pricedLevel;
     WaveManager waves;
     GameController game;
-    bool visible, forceStartWave;
+    bool visible, forceStartWave, coopRunActive;
     string address = "127.0.0.1", pin = "", status = "";
     float nextBroadcast;
     DateTime waveTimerEnd;
-    int waveTimerBy;
+    int waveTimerBy, waveTimerId, lastPublishedWave;
+    bool lastPublishedPrep;
+    string lastPublishedHostRack = "";
     Rect panel = new Rect(0, 52, 380, 470);
     bool positioned;
     GUIStyle winFrame, winLabel, winBold, winBtn, winPrimaryBtn, winDangerBtn, winCallout;
@@ -128,8 +130,14 @@ public sealed partial class Plugin : BaseUnityPlugin
             "CrystalBuffCost", "get_HintCost", "get_RackRerollCost" })
             GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(GameController), method), postfix: pricePatch);
         GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(Relics), "get_NextBuyCost"), postfix: pricePatch);
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(GameController), "get_BuildLimit"),
+            postfix: new HarmonyMethod(typeof(Plugin), nameof(ScaleBuildLimit)));
         GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(GameController), "get_AtRelicLimit"),
             prefix: new HarmonyMethod(typeof(Plugin), nameof(TeamRelicLimit)));
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(GameController), "get_CanBuyRackUpgrade"),
+            postfix: new HarmonyMethod(typeof(Plugin), nameof(TeamCanBuyRackUpgrade)));
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(GameController), "BuyRackUpgrade"),
+            prefix: new HarmonyMethod(typeof(Plugin), nameof(TeamBuyRackUpgrade)));
         foreach (var method in new[] { "RerollRack", "get_CanRerollRack", "DrawRack" })
             GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(GameController), method),
                 transpiler: new HarmonyMethod(typeof(Plugin), nameof(ReadRerollPrice)));
@@ -146,6 +154,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         p.pricedLevel = __instance;
         p.prices = p.lan?.Hosting == true && LevelContext.InLevel && !LevelContext.TutorialLevel
             ? new TeamPrices(p.lan.Room.Seats.Count) : null;
+        p.coopRunActive = LevelContext.InLevel && !LevelContext.TutorialLevel && (p.prices?.Multiplier ?? 1) > 1;
         if (p.lan?.Hosting == true)
         {
             if (p.prices?.Multiplier > 1) p.StartAwards();
@@ -169,6 +178,43 @@ public sealed partial class Plugin : BaseUnityPlugin
     }
 
     static void ScalePrice(ref int __result) => __result = Price(__result);
+
+    static void ScaleBuildLimit(ref int __result)
+    {
+        int players = ActivePlayers;
+        if (players <= 1) return;
+        int communal = CommunalTalents.BuildLimitBonus;
+        int baseLimit = Math.Max(1, __result - communal);
+        __result = baseLimit * players + communal;
+    }
+
+    static bool AnyGuestBelowRackCap()
+    {
+        var p = instance;
+        if (!p || p.lan?.Hosting != true || p.hands.Count == 0) return false;
+        foreach (var pair in p.hands)
+            if (p.lan.Room.Seats.TryGetValue(pair.Key, out var s) && s.Connected && pair.Value.Capacity < 45)
+                return true;
+        return false;
+    }
+
+    static void TeamCanBuyRackUpgrade(GameController __instance, ref bool __result)
+    {
+        if (__result || Guest || ActivePlayers <= 1 || __instance.RackCapacity < 45 || !AnyGuestBelowRackCap()) return;
+        if (__instance.ChoiceModalOpen || GameBindings.GcQuestClaim(__instance) != null || EscapeMenu.Open) return;
+        int cost = Price(GameBindings.GcUpgradeCost(GameBindings.GcRackUpgrades(__instance)));
+        if (__instance.Store.Get("wood") >= cost) __result = true;
+    }
+
+    static bool TeamBuyRackUpgrade(GameController __instance)
+    {
+        if (Guest || ActivePlayers <= 1 || __instance.RackCapacity < 45 || !AnyGuestBelowRackCap()) return true;
+        int upgrades = GameBindings.GcRackUpgrades(__instance);
+        int cost = Price(GameBindings.GcUpgradeCost(upgrades));
+        if (!__instance.Store.Take("wood", cost)) return false;
+        GameBindings.GcRackUpgrades(__instance) = upgrades + 1;
+        return false;
+    }
 
     static bool TeamRelicLimit(ref bool __result)
     {
@@ -207,6 +253,11 @@ public sealed partial class Plugin : BaseUnityPlugin
         if (__instance.DangerMode || __instance.Endless) return true;
         p.Observe();
         p.lan.Room.Seats[1].Ready = true;
+        if (!p.AllConnectedLoaded)
+        {
+            p.Toast("Waiting for teammates to finish loading…");
+            return false;
+        }
         if (p.waves == __instance && p.lan.Room.Unanimous && !p.AnyTeamModalBlocked())
         {
             p.waveTimerEnd = default;
@@ -219,6 +270,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         {
             p.waveTimerEnd = DateTime.UtcNow.AddSeconds(30);
             p.waveTimerBy = 1;
+            p.waveTimerId++;
             p.Toast("Wave starting in 30s. Teammates can Ready up or Cancel.");
         }
         else
@@ -229,8 +281,13 @@ public sealed partial class Plugin : BaseUnityPlugin
         return false;
     }
 
-    void CancelWaveTimer(int byPlayer)
+    bool AllConnectedLoaded => lan != null && lan.Room.Seats.All(pair =>
+        pair.Key == 1 || !pair.Value.Connected || pair.Value.LoadedRun == run);
+
+    void CancelWaveTimer(int byPlayer, int runId = 0, int waveNum = 0, int timerId = 0)
     {
+        if (waveTimerEnd == default) return;
+        if (runId != 0 && (runId != run || (waves && waveNum != waves.DisplayWave) || timerId != waveTimerId)) return;
         waveTimerEnd = default;
         waveTimerBy = 0;
         foreach (var seat in lan.Room.Seats.Values)
@@ -263,7 +320,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             team.WaveTimerBy = 0;
             return;
         }
-        bool modalBlocked = AnyTeamModalBlocked();
+        bool modalBlocked = AnyTeamModalBlocked() || !AllConnectedLoaded;
         if (lan.Room.Unanimous && !modalBlocked)
         {
             waveTimerEnd = default;
@@ -281,7 +338,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         {
             if (pair.Value.Connected && pair.Value.Ready) { firstReady = pair.Key; break; }
         }
-        if (firstReady == 0)
+        if (firstReady == 0 || !AllConnectedLoaded)
         {
             waveTimerEnd = default;
             waveTimerBy = 0;
@@ -293,6 +350,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         {
             waveTimerEnd = DateTime.UtcNow.AddSeconds(30);
             waveTimerBy = firstReady;
+            waveTimerId++;
         }
         double remaining = (waveTimerEnd - DateTime.UtcNow).TotalSeconds;
         if (remaining <= 0)
@@ -323,6 +381,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         lan.Room.Locked = LevelContext.InLevel || (meta && Read<bool>(meta, "_launching"));
         if (!LevelContext.InLevel)
         {
+            coopRunActive = false;
             hands.Clear();
             prices = null;
             game = null;
@@ -352,15 +411,20 @@ public sealed partial class Plugin : BaseUnityPlugin
             if (process && hands.Count > 0) PublishBoard();
             return;
         }
-        lan.Room.Observe(LevelContext.SeedWord ?? "", waves.DisplayWave, waves.InPrep,
-            new string(game.RackTiles.ToArray()).ToUpperInvariant());
+        string hostRack = new string(game.RackTiles.ToArray()).ToUpperInvariant();
+        lan.Room.Observe(LevelContext.SeedWord ?? "", waves.DisplayWave, waves.InPrep, hostRack);
         bool resolved = SyncGuests(process);
+        if (waves.DisplayWave != lastPublishedWave || waves.InPrep != lastPublishedPrep || hostRack != lastPublishedHostRack)
+            resolved = true;
         if (process && hands.Count > 0)
         {
             if (PumpQueuedRelicDrafts()) resolved = true;
             UpdateWaveTimer();
             if (resolved || Time.realtimeSinceStartup >= nextBroadcast)
             {
+                lastPublishedWave = waves.DisplayWave;
+                lastPublishedPrep = waves.InPrep;
+                lastPublishedHostRack = hostRack;
                 PublishBoard();
                 if (publishedRun != run)
                 {
@@ -385,8 +449,12 @@ public sealed partial class Plugin : BaseUnityPlugin
         {
             if (lan.Hosting)
             {
+                // Drain incoming guest commands/cancels BEFORE resolving wave timers and publishing.
+                lan.Tick();
+                if (tickDue) SamplePointer();
                 Observe(true);
                 if (tickDue) nextBroadcast = Time.realtimeSinceStartup + .066f;
+                lan.Tick();
             }
             else
             {
@@ -396,8 +464,8 @@ public sealed partial class Plugin : BaseUnityPlugin
                     SamplePointer();
                     nextBroadcast = Time.realtimeSinceStartup + .066f;
                 }
+                lan.Tick();
             }
-            lan.Tick();
         }
         catch (Exception error)
         {
@@ -412,6 +480,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         {
             waiting = -1;
             waitingSince = 0;
+            autoPick = null;
             Toast("Action timed out. Try again.");
         }
 
@@ -685,8 +754,8 @@ public sealed partial class Plugin : BaseUnityPlugin
                 }
             }
             if (lan.Hosting)
-                GUILayout.Label(LevelContext.InLevel ? $"Prices {ActivePlayers}×   •   Ordinary enemies +{25 * (ActivePlayers - 1)}%" :
-                    $"Team prices at level start: {room.Seats.Count}×", winLabel);
+                GUILayout.Label(LevelContext.InLevel ? $"Scaling {ActivePlayers}× (Prices, Enemies, Build Cap, Nodes)" :
+                    $"Team scaling at level start: {room.Seats.Count}×", winLabel);
             GUILayout.Label(room.Level == "" ? (room.Preview != "" ? room.Preview + "  /  Choosing loadout" : "At Librarian Card") :
                 room.Level + "  /  Wave " + room.Wave + (room.Prep ? "  (Planning)" : "  (Combat)"), winLabel);
             if (room.Level != "") GUILayout.Label(room.Resources, winBold);
@@ -710,12 +779,16 @@ public sealed partial class Plugin : BaseUnityPlugin
                     GUILayout.Label(player + (seat.LoadedRun != run ? "  —  Loading…" : seat.Ready ? "  —  Ready" : "  —  In game") + "  " + seat.LastWord, winBold);
                 else GUILayout.Label(player + (seat.Ready ? "  —  Ready  " : "  ") + seat.LastWord, winBold);
 
-                if (lan.Hosting && LevelContext.InLevel && !seat.Connected && pair.Key != 1 &&
-                    owners.Values.Contains(pair.Key))
+                if (lan.Hosting && LevelContext.InLevel && !seat.Connected && pair.Key != 1)
                 {
                     GUI.contentColor = Color.white;
-                    if (GUILayout.Button($"Take over P{pair.Key}'s buildings", winBtn))
+                    if (owners.Values.Contains(pair.Key) && GUILayout.Button($"Take over P{pair.Key}'s buildings", winBtn))
                         TakeOverBuildings(pair.Key);
+                    if (GUILayout.Button($"Release P{pair.Key}'s seat (drop scaling)", winDangerBtn))
+                    {
+                        ReleaseDisconnectedSeat(pair.Key);
+                        return;
+                    }
                 }
             }
             GUI.contentColor = Color.white;

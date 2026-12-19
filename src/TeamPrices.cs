@@ -1,11 +1,13 @@
 namespace SharedKingdom;
 
-// Capture the roster once. Reconnects and duplicate seat updates cannot reprice a run.
+// Temporary disconnects preserve the multiplier until the host releases a seat.
 internal sealed class TeamPrices
 {
-    public int Multiplier { get; }
+    public int Multiplier { get; private set; }
 
-    public TeamPrices(int players)
+    public TeamPrices(int players) => SetPlayers(players);
+
+    public void SetPlayers(int players)
     {
         if (players < 1) throw new System.ArgumentOutOfRangeException(nameof(players));
         Multiplier = players;

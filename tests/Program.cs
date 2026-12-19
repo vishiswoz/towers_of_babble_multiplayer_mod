@@ -393,7 +393,7 @@ r.Locked=false;
 Check(r.Join()==4 && r.Seats[4].Rack=="", "next guest inherits no tiles");
 foreach(int players in Enumerable.Range(1,4))
 {
-    Check(WaveSize.Ordinary(100,players)==100+(players-1)*25, $"ordinary roster for {players}");
+    Check(WaveSize.Ordinary(100,players)==100*players, $"ordinary roster for {players}");
     Check(WaveSize.Ordinary(0,players)==0,"no ordinary spawns on special-only waves");
     foreach(var counts in new[]{new[]{1,1,2,1,1},new[]{10,2,12,0},new[]{0,0},new[]{10,30,60}})
     {
@@ -566,6 +566,64 @@ Check(decodedGuestBoard.RackCapacity == 10 &&
       decodedGuestBoard.SeatTalents[1].Encode() == p1Talents.Encode() &&
       decodedGuestBoard.SeatTalents[2].Encode() == p2Talents.Encode(),
     "board roundtrips per-seat talents and per-guest rack capacity");
+
+// Audit fixes & N× balance regression checks.
+var dynPrices = new TeamPrices(4);
+dynPrices.SetPlayers(2);
+Check(dynPrices.Multiplier == 2 && dynPrices.Price(50) == 100, "TeamPrices updates dynamically on seat release");
+
+var relRoom = new Room();
+relRoom.Join("steam:a1");
+relRoom.Join("steam:b2");
+relRoom.Locked = true;
+Check(!relRoom.ReleaseSeat(2), "cannot release connected seat");
+relRoom.Leave(2);
+Check(relRoom.Seats.ContainsKey(2) && !relRoom.Seats[2].Connected, "disconnected seat stays reserved until released");
+Check(relRoom.ReleaseSeat(2) && !relRoom.Seats.ContainsKey(2) && relRoom.Seats.Count == 2, "host can release disconnected seat while locked");
+
+int cancelBy = 0, cancelRun = 0, cancelWave = 0, cancelTimer = 0;
+relRoom.Observe("FORT", 3, true, "DOCTOR");
+relRoom.OnCancelWaveToken = (by, runId, wv, tid) => { cancelBy = by; cancelRun = runId; cancelWave = wv; cancelTimer = tid; };
+relRoom.Command(3, "!cancel_wave|7|3|2");
+Check(cancelBy == 3 && cancelRun == 7 && cancelWave == 3 && cancelTimer == 2, "cancel wave carries run/wave/timer token");
+
+Check(Room.CanHold("ABCDEF", "ABCDEF", allowFull: true) && !Room.CanHold("ABCDEF", "ABCDEF", allowFull: false),
+    "CanHold supports full-rack staged rerolls when enabled");
+Check(Room.CanHold(new string('A', 45), new string('A', 40), allowFull: false), "CanHold supports >32 held letters up to 45");
+
+var seqBoard = new Board { Run = 2, Seq = 42, Players = 2, RackCapacity = 12 };
+var decSeq = Board.Decode(Board.EncodeForGuest(seqBoard.EncodeShared(), Array.Empty<ItemState>(), rackCapacity: 10, hintsUsed: 2, hintPaid: 15));
+Check(decSeq.Seq == 42 && decSeq.HintsUsed == 2 && decSeq.HintPaid == 15, "board roundtrips sequence and per-guest hint state");
+
+var failingSink = new FlakyProgress();
+var flakyReceipt = new AwardReceipt(1, "CASTLE", 10);
+var flakyAward = new RunAwards { Run = 1, Level = "CASTLE", Cleared = true, ScoredWaves = 10, Points = 100 };
+bool threw = false;
+try { flakyReceipt.Apply(flakyAward, failingSink); } catch (InvalidOperationException) { threw = true; }
+Check(threw && flakyReceipt.Points == 0 && flakyReceipt.Cleared, "failed score sink does not advance receipt points");
+failingSink.FailScore = false;
+Check(flakyReceipt.Apply(flakyAward, failingSink) && flakyReceipt.Points == 100 && failingSink.Points == 100 && failingSink.Clears == 1,
+    "retrying after score sink failure awards exact missing points without duplicating clear");
+
+var capGame = new SticksAndStones.Game.GameController();
+var lowRackGuest = new GuestRack(capGame, 99, 2, rackBonusDelta: -2);
+lowRackGuest.SyncCapacity(capGame, rackUpgrades: 2, step: 2);
+Check(lowRackGuest.Capacity == 8, "guest rack grows from shared upgrade count even when host rack is unchanged");
+
+sealed class FlakyProgress : IProgressSink
+{
+    public bool FailScore = true;
+    public int Clears, Points;
+    public void Discover(string word) { }
+    public void Kills(int count) { }
+    public void Clear(RunAwards result) => Clears++;
+    public void Endless(int waves) { }
+    public void Score(RunAwards result, int delta)
+    {
+        if (FailScore) throw new InvalidOperationException("transient save error");
+        Points += delta;
+    }
+}
 
 sealed class TestProgress : IProgressSink
 {

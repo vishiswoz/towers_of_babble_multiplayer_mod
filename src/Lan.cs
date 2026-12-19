@@ -43,6 +43,8 @@ internal sealed class Lan : IDisposable
     IPAddress address;
     string code;
     DateTime retry;
+    const int MaxHandshakeFailures = 6;
+    int handshakeFailures;
     DateTime lastSent = DateTime.MinValue;
     string lastPointer = "";
     bool hello;
@@ -57,7 +59,18 @@ internal sealed class Lan : IDisposable
         public readonly IChannel Link;
         public int Id;
         DateTime last = DateTime.UtcNow;
+        string lastSnapshot;
+        DateTime snapshotSent;
         public Peer(IChannel link) { Link = link; }
+        public void SendSnapshot(string snapshot)
+        {
+            var now = DateTime.UtcNow;
+            if (snapshot == lastSnapshot && (now - snapshotSent).TotalSeconds < 1) return;
+            if (Link is TcpChannel tcp && tcp.Writing) return;
+            Link.Snapshot(snapshot);
+            lastSnapshot = snapshot;
+            snapshotSent = now;
+        }
         public void Receive(Action<string> handle)
         {
             // Unity may block the main thread during scene loading. Drain any
@@ -90,12 +103,13 @@ internal sealed class Lan : IDisposable
         byte[] rxBuffer;
         int rxCount;
         Task writing;
+        public bool Writing => writing != null && !writing.IsCompleted;
 
         public TcpChannel(TcpClient client, bool receivesFrames = false)
         {
             Client = client;
             Client.NoDelay = true;
-            limit = receivesFrames ? 1024 * 1024 : 1024;
+            limit = receivesFrames ? SteamWire.MaxRaw : 1024;
             buffer = new byte[receivesFrames ? 131072 : 4096];
             rxBuffer = new byte[receivesFrames ? 131072 : 4096];
         }
@@ -118,9 +132,9 @@ internal sealed class Lan : IDisposable
 
         public void Snapshot(string line)
         {
-            if (writing != null && !writing.IsCompleted) return;
+            if (Writing) return;
             writing?.GetAwaiter().GetResult();
-            var frame = BuildFrame(line, 1024 * 1024);
+            var frame = BuildFrame(line, SteamWire.MaxRaw);
             writing = Client.GetStream().WriteAsync(frame, 0, frame.Length);
         }
 
@@ -128,7 +142,7 @@ internal sealed class Lan : IDisposable
 
         public void Send(string line)
         {
-            var frame = BuildFrame(line, 1024 * 1024);
+            var frame = BuildFrame(line, SteamWire.MaxRaw);
             var socket = Client.Client;
             int sent = 0;
             while (sent < frame.Length)
@@ -273,11 +287,13 @@ internal sealed class Lan : IDisposable
         else Send(message);
     }
 
-    public void CancelWave()
+    public void CancelWave(int run = 0, int wave = 0, int timerId = 0)
     {
         if (!Connected) return;
-        if (Hosting) Room.Command(1, "!cancel_wave");
-        else Send("!cancel_wave");
+        string message = run == 0 && wave == 0 && timerId == 0
+            ? "!cancel_wave" : $"!cancel_wave|{run}|{wave}|{timerId}";
+        if (Hosting) Room.Command(1, message);
+        else Send(message);
     }
 
     public void PickDraft(int option)
@@ -313,7 +329,8 @@ internal sealed class Lan : IDisposable
         foreach (var p in peers) p.Dispose();
         peers.Clear();
         Reconnecting = true;
-        retry = DateTime.UtcNow.AddSeconds(now ? 0 : 2);
+        int delay = Math.Min(15, 2 << Math.Min(handshakeFailures, 3));
+        retry = DateTime.UtcNow.AddSeconds(now ? 0 : delay);
     }
 
     void ClientTick()
@@ -333,14 +350,18 @@ internal sealed class Lan : IDisposable
         }
         peer.Receive(line =>
         {
+            // An award acknowledgement can fail and dispose this peer mid-batch.
+            if (peers.Count == 0 || peers[0] != peer) return;
             int? previousRun = Room.State?.Run;
-            int id = Room.Read(line);
+            int id = Room.Read(line, deferAwards: true);
             if (peer.Id == 0) Trace?.Invoke("Received first room snapshot as P" + id + ".");
             if (Room.State != null && Room.State.Run != previousRun)
                 Trace?.Invoke("Received board for run " + Room.State.Run + " as P" + id + ".");
             if (Reconnecting) Rejoins++;
             Reconnecting = false;
             peer.Id = Me = id;
+            handshakeFailures = 0;
+            if (Room.Awards != null) Room.OnAwards?.Invoke(Room.Awards);
         });
         if (hello && Connected)
         {
@@ -371,6 +392,8 @@ internal sealed class Lan : IDisposable
             try { ClientTick(); }
             catch (Exception e) when (Me > 1 && NetworkError(e))
             {
+                if (Reconnecting && ++handshakeFailures >= MaxHandshakeFailures)
+                    throw new IOException("Could not rejoin the room. The session may have expired. Request a new invite or room code.", e);
                 Trace?.Invoke("Lost connection to room. Retrying. " + e.Message);
                 Retry();
             }
@@ -417,7 +440,7 @@ internal sealed class Lan : IDisposable
                         Trace?.Invoke("Room handshake accepted for P" + peer.Id + ".");
                     }
                 });
-                if (peer.Id != 0) peer.Link.Snapshot(Room.Snapshot(peer.Id));
+                if (peer.Id != 0) peer.SendSnapshot(Room.Snapshot(peer.Id));
             }
             catch (Exception error)
             {

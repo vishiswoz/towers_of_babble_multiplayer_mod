@@ -14,8 +14,10 @@ namespace SharedKingdom;
 
 public sealed partial class Plugin
 {
-    bool guestScene, applying;
+    bool guestScene, applying, pendingGuestHint, openingApprovedHint;
     Board lastFrame;
+    int lastFrameSeq;
+    float lastFrameTime, frameInterval = 0.066f;
     string lastRack;
     string autoPick;
     int waiting = -1, sceneRun;
@@ -59,7 +61,7 @@ public sealed partial class Plugin
             if (!e) continue;
             if (enemyMotion.TryGetValue(pair.Key, out var m))
             {
-                float t = Mathf.Clamp01((now - m.time) / 0.066f);
+                float t = Mathf.Clamp01((now - m.time) / frameInterval);
                 e.transform.position = Vector3.Lerp(m.prev, m.target, t);
             }
         }
@@ -101,7 +103,12 @@ public sealed partial class Plugin
         if (!game) game = FindFirstObjectByType<GameController>();
         if (!waves) waves = FindFirstObjectByType<WaveManager>();
         if (!game || !waves || !game.RackReady || MapGrid.Active == null ||
-            LevelBuildIn.Blocking || lastFrame == b) return;
+            LevelBuildIn.Blocking || lastFrame == b || (b.Seq != 0 && b.Seq == lastFrameSeq)) return;
+        float now = Time.unscaledTime;
+        if (lastFrameTime > 0f)
+            frameInterval = Mathf.Clamp(now - lastFrameTime, 0.02f, 0.25f);
+        lastFrameTime = now;
+        lastFrameSeq = b.Seq;
         applying = true;
         try
         {
@@ -136,6 +143,11 @@ public sealed partial class Plugin
             GameBindings.GcHarvestUpgrades(game) = b.HarvestUpgrades;
             GameBindings.GcCrystalUpgrades(game) = b.CrystalUpgrades;
             GameBindings.GcRerollCost(game) = b.Reroll;
+            int prevHints = GameBindings.GcHintsUsed(game);
+            bool openApprovedHint = pendingGuestHint && b.HintsUsed > prevHints;
+            if (openApprovedHint || waiting < 0) pendingGuestHint = false;
+            GameBindings.GcHintsUsed(game) = b.HintsUsed;
+            GameBindings.GcHintPaid(game) = b.HintPaid;
             LetterBuffs.Reset();
             foreach (var p in b.Letters) LetterBuffs.Set(p.Key, p.Value.key, p.Value.value, p.Value.tier);
             if (lastRack != me.Rack || game.RackCapacity != b.RackCapacity)
@@ -160,6 +172,22 @@ public sealed partial class Plugin
             if (chrome != null && GameBindings.ChromeBound(chrome))
                 GameBindings.ChromeSyncTarget(chrome);
             SyncEnemies(b);
+            if (openApprovedHint && room.Prep && !game.HintOpen)
+            {
+                openingApprovedHint = true;
+                try
+                {
+                    GameBindings.GcHintsUsed(game) = Math.Max(0, b.HintsUsed - 1);
+                    game.UIHint();
+                }
+                finally
+                {
+                    openingApprovedHint = false;
+                    GameBindings.GcHintsUsed(game) = b.HintsUsed;
+                    GameBindings.GcHintPaid(game) = b.HintPaid;
+                    amounts["crystal"] = b.Crystal;
+                }
+            }
             lastFrame = b;
             BindProgress(b);
         }
@@ -223,6 +251,14 @@ public sealed partial class Plugin
                 if (autoPick != null && string.Equals(autoPick, d.word, StringComparison.OrdinalIgnoreCase))
                     pickup = inv.Count;
             }
+            else
+            {
+                d.damage = i.Buffs[7];
+                d.health = i.Buffs[8];
+                d.mastered = i.Mastered;
+                d.mintedAtForm = i.Minted;
+                d.blingAtForm = i.Bling;
+            }
             if (pending != d) inv.Add(d);
         }
         if (waiting < 0)
@@ -281,6 +317,24 @@ public sealed partial class Plugin
         }
 
         var root = GameBindings.GcBuildingRoot(game);
+        // Two-pass movement reconciliation: vacate all moved buildings first so swaps/chains never clobber occupancy.
+        List<(Building bld, Vector2Int dest)> moved = null;
+        foreach (var s in b.Buildings)
+        {
+            var cell = new Vector2Int(s.X, s.Y);
+            if (replicas.TryGetValue(s.Id, out var existing) && existing &&
+                existing.Anchor != cell && GameBindings.GcMoving(game) != existing)
+            {
+                existing.BeginMove();
+                (moved ??= new List<(Building, Vector2Int)>()).Add((existing, cell));
+            }
+        }
+        if (moved != null)
+        {
+            for (int i = 0; i < moved.Count; i++) moved[i].bld.MoveTo(moved[i].dest);
+            layoutChanged = true;
+        }
+
         foreach (var s in b.Buildings)
         {
             var cell = new Vector2Int(s.X, s.Y);
@@ -302,11 +356,9 @@ public sealed partial class Plugin
                 if (s.ExtraSlot) Call(t, "RefreshBonusIcon");
                 layoutChanged = true;
             }
-            else if (t.Anchor != cell && GameBindings.GcMoving(game) != t)
+            else
             {
-                t.BeginMove();
-                t.MoveTo(cell);
-                layoutChanged = true;
+                owners[t] = s.Owner;
             }
             GameBindings.BldLocked(t) = s.Locked;
             GameBindings.BldModsThisPrep(t) = s.Removable;

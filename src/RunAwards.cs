@@ -109,31 +109,36 @@ internal sealed class AwardReceipt
             (!a.Cleared && a.ScoredWaves>=finalWave) ||
             (a.Cleared && a.Points>0 && a.ScoredWaves<finalWave)) return false;
         bool changed=false;
-        while(words<a.Words.Count) { sink.Discover(a.Words[words++]); changed=true; }
+        while(words<a.Words.Count)
+        {
+            sink.Discover(a.Words[words]);
+            words++;
+            changed=true;
+        }
         if(a.Kills>kills)
         {
             int delta=a.Kills-kills;
-            kills=a.Kills;
             sink.Kills(delta);
+            kills=a.Kills;
             changed=true;
         }
         if(a.Cleared && !Cleared)
         {
-            Cleared=true;
             sink.Clear(a);
+            Cleared=true;
             changed=true;
         }
         if(a.Endless>endless)
         {
+            sink.Endless(a.Endless);
             endless=a.Endless;
-            sink.Endless(endless);
             changed=true;
         }
         if(a.Points>points)
         {
             int delta=a.Points-points;
-            points=a.Points;
             sink.Score(a,delta);
+            points=a.Points;
             changed=true;
         }
         return changed;

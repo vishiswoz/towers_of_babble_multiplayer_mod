@@ -4,6 +4,7 @@ using System.Linq;
 using HarmonyLib;
 using SticksAndStones.Data;
 using SticksAndStones.Game;
+using SticksAndStones.Map;
 using SticksAndStones.Meta;
 using SticksAndStones.Sim;
 
@@ -72,6 +73,16 @@ public sealed partial class Plugin
         var hostLoadout = LevelContext.Loadout.ToArray();
         int hostRackBonus = Talents.RackBonus;
         p.lan.Room.Seats[1].RunTalents = CaptureLocalTalents();
+        int players = ActivePlayers;
+        if (players > 1)
+        {
+            foreach (var node in ResourceNode.All)
+            {
+                if (!node || node.amount <= 0) continue;
+                node.amount = (int)Math.Min(int.MaxValue, (long)node.amount * players);
+                GameBindings.RnRefreshLabel(node);
+            }
+        }
         try
         {
             foreach (var pair in p.lan.Room.Seats)
@@ -82,7 +93,10 @@ public sealed partial class Plugin
                 if (gt.StartWood > 0) __instance.Store.Add("wood", gt.StartWood);
                 if (gt.StartOre > 0) __instance.Store.Add("ore", gt.StartOre);
                 if (gt.StartCrystal > 0) __instance.Store.Add("crystal", gt.StartCrystal);
-                p.hands[id] = new GuestRack(__instance, LevelContext.Seed, id, gt.RackBonus - hostRackBonus);
+                p.WithPlayerTalents(id, () =>
+                {
+                    p.hands[id] = new GuestRack(__instance, LevelContext.Seed, id, gt.RackBonus - hostRackBonus);
+                });
                 p.QuestsFor(id);
                 p.DraftFor(id);
                 // Reuse native starter restrictions, mastery and fallback unit
@@ -110,7 +124,19 @@ public sealed partial class Plugin
         var p = instance;
         if (!p || !p.pricedLevel || !LevelContext.InLevel || p.prices == null) return;
         p.guestPrimaryUsed.Clear();
-        foreach (var hand in p.hands.Values) hand.NextRound(p.pricedLevel);
+        int upgrades = GameBindings.GcRackUpgrades(p.pricedLevel);
+        int step = LevelMods.Active.RackUpgradesHalved ? 1 : 2;
+        foreach (var pair in p.hands)
+        {
+            int id = pair.Key;
+            var hand = pair.Value;
+            p.WithPlayerTalents(id, () =>
+            {
+                hand.SyncCapacity(p.pricedLevel, upgrades, step);
+                hand.NextRound(p.pricedLevel);
+            });
+        }
+        p.PruneItemIds();
     }
 
     bool SyncGuests(bool process)
@@ -118,12 +144,14 @@ public sealed partial class Plugin
         if (pricedLevel != game || prices == null) return false;
         bool resolved = false;
         var room = lan.Room;
+        int upgrades = GameBindings.GcRackUpgrades(game);
+        int step = LevelMods.Active.RackUpgradesHalved ? 1 : 2;
         foreach (var pair in hands)
         {
             int id = pair.Key;
             if (!room.Seats.TryGetValue(id, out var seat)) continue;
             var hand = pair.Value;
-            hand.SyncCapacity(game);
+            WithPlayerTalents(id, () => hand.SyncCapacity(game, upgrades, step));
             room.SetRack(id, hand.Tiles);
             if (!process || !room.Prep || seat.Pending == "") continue;
             room.Resolve(id, w => UsePlayer(id, hand, w));
@@ -140,6 +168,19 @@ public sealed partial class Plugin
     {
         int players = ActivePlayers;
         if (players <= 1) return;
+
+        if (__result.specials != null && __result.specials.Count > 0)
+        {
+            var specials = new List<WaveManager.WaveGroup>(__result.specials);
+            for (int i = 0; i < specials.Count; i++)
+            {
+                var group = specials[i];
+                group.count = WaveSize.Ordinary(group.count, players);
+                specials[i] = group;
+            }
+            __result.specials = specials;
+        }
+
         if (__result.numberMix == null || __result.numberMix.Count == 0)
         {
             __result.basics = WaveSize.Ordinary(__result.basics, players);

@@ -171,7 +171,7 @@ public sealed partial class Plugin
     }
 
     static bool SuppressLeaderboard() =>
-        !(Guest || ActivePlayers > 1 || (instance && instance.lan != null && LevelContext.InLevel));
+        !(Guest || ActivePlayers > 1 || (instance && (instance.coopRunActive || (instance.lan != null && LevelContext.InLevel))));
 
     static void CaptureShot(Vector3 __0, Enemy __1, ShotStyle __4, float __5)
     {
@@ -303,8 +303,10 @@ public sealed partial class Plugin
     static bool GuestHint(GameController __instance)
     {
         if (!Guest) return true;
+        if (instance.openingApprovedHint) return true;
         if (!__instance.CanHint) return false;
-        return instance.SendAction("!hint");
+        if (instance.SendAction("!hint")) instance.pendingGuestHint = true;
+        return false;
     }
 
     static bool GuestCloseHint(GameController __instance)

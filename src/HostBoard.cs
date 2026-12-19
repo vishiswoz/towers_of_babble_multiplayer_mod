@@ -13,12 +13,14 @@ namespace SharedKingdom;
 
 public sealed partial class Plugin
 {
-    int run, itemSerial;
+    int run, itemSerial, boardSeq;
     readonly List<Shot> shots = new List<Shot>();
     readonly Dictionary<int, List<UnitDef>> bags = new Dictionary<int, List<UnitDef>>();
     readonly Dictionary<UnitDef, int> ids = new Dictionary<UnitDef, int>();
     // The resurrection relic creates a new Unity object with the original stats ID.
+    // statsOwners tracks original match-stats attribution; controlStatsOwners tracks current control after takeover.
     readonly Dictionary<int, int> statsOwners = new Dictionary<int, int>();
+    readonly Dictionary<int, int> controlStatsOwners = new Dictionary<int, int>();
     readonly Dictionary<Building, int> owners = new Dictionary<Building, int>();
     readonly Dictionary<int, Building> replicas = new Dictionary<int, Building>();
     readonly Dictionary<Building, int> replicaIds = new Dictionary<Building, int>();
@@ -41,7 +43,7 @@ public sealed partial class Plugin
 
     void ResetWorld()
     {
-        bags.Clear(); basics.Clear(); ids.Clear(); owners.Clear(); statsOwners.Clear();
+        bags.Clear(); basics.Clear(); ids.Clear(); owners.Clear(); statsOwners.Clear(); controlStatsOwners.Clear();
         guestSeatTalents.Clear();
         replicas.Clear(); replicaIds.Clear(); actors.Clear(); enemyMotion.Clear();
         shots.Clear(); inspected.Clear();
@@ -51,7 +53,11 @@ public sealed partial class Plugin
         questClaimOwner = 1;
         hostQueuedRelics = hostPurchaseRelicCredits = 0;
         reservingOffers = false;
-        itemSerial = 0;
+        itemSerial = boardSeq = 0;
+        lastFrameSeq = 0;
+        lastFrameTime = 0f;
+        frameInterval = 0.066f;
+        pendingGuestHint = false;
         waveTimerEnd = default;
         waveTimerBy = 0;
         lastFrame = null;
@@ -122,14 +128,54 @@ public sealed partial class Plugin
             if (owners[b] == seatId)
             {
                 owners[b] = 1;
+                if (b.StatsId > 0) controlStatsOwners[b.StatsId] = 1;
                 count++;
             }
         }
+        foreach (var key in controlStatsOwners.Keys.ToArray())
+            if (controlStatsOwners[key] == seatId) controlStatsOwners[key] = 1;
         if (count > 0)
         {
             Logger.LogInfo($"Host took over {count} building(s) from disconnected P{seatId}.");
             Toast($"Took over P{seatId}'s buildings ({count}).");
+            nextBroadcast = 0;
         }
+    }
+
+    void ReleaseDisconnectedSeat(int seatId)
+    {
+        if (lan?.Hosting != true || !lan.Room.Seats.TryGetValue(seatId, out var seat) || seat.Connected) return;
+        TakeOverBuildings(seatId);
+        hands.Remove(seatId);
+        bags.Remove(seatId);
+        guestDrafts.Remove(seatId);
+        guestQuests.Remove(seatId);
+        guestRerollCost.Remove(seatId);
+        guestHintsUsed.Remove(seatId);
+        guestHintPaid.Remove(seatId);
+        guestPrimaryUsed.Remove(seatId);
+        lan.Room.ReleaseSeat(seatId);
+        if (prices != null) prices.SetPlayers(Math.Max(1, lan.Room.Seats.Count));
+        if (waves) GameBindings.WmUpdateIndicators(waves);
+        nextBroadcast = 0;
+        Logger.LogInfo($"Released disconnected seat P{seatId}. Active scaling is now {ActivePlayers}x.");
+        Toast($"Released P{seatId}'s seat. Scaling is now {ActivePlayers}×.");
+    }
+
+    void PruneItemIds()
+    {
+        if (ids.Count < 256) return;
+        var live = new HashSet<UnitDef>();
+        foreach (var bag in bags.Values)
+            for (int i = 0; i < bag.Count; i++) live.Add(bag[i]);
+        foreach (var b in Building.All)
+        {
+            if (!b) continue;
+            if (b.Base != null) live.Add(b.Base);
+            foreach (var m in b.AttachedMods) if (m != null) live.Add(m);
+        }
+        foreach (var key in ids.Keys.ToArray())
+            if (!live.Contains(key)) ids.Remove(key);
     }
 
     void PublishBoard()
@@ -146,6 +192,7 @@ public sealed partial class Plugin
 
         var bld = new Board {
             Run = run,
+            Seq = ++boardSeq,
             Team = CaptureTeam(),
             Choice = DraftSummary(),
             Players = ActivePlayers,
@@ -168,8 +215,11 @@ public sealed partial class Plugin
         foreach (var t in Building.All)
         {
             if (!t || t.Base == null) continue;
-            if (!owners.ContainsKey(t) && t.StatsId > 0 && statsOwners.TryGetValue(t.StatsId, out var original))
-                owners[t] = original;
+            if (!owners.ContainsKey(t) && t.StatsId > 0)
+            {
+                if (controlStatsOwners.TryGetValue(t.StatsId, out var controlled)) owners[t] = controlled;
+                else if (statsOwners.TryGetValue(t.StatsId, out var original)) owners[t] = original;
+            }
             var s = new Structure {
                 Id = t.GetInstanceID(),
                 Owner = owners.TryGetValue(t, out var owner) ? owner : 1,
@@ -209,10 +259,15 @@ public sealed partial class Plugin
             if (lan.Room.Seats.TryGetValue(pair.Key, out var seat))
             {
                 int reroll = guestRerollCost.TryGetValue(pair.Key, out int rc) ? rc : 0;
-                byte[] draft = guestDrafts.TryGetValue(pair.Key, out var gd) ? gd.Encode() : null;
-                byte[] quests = QuestsFor(pair.Key).Encode();
+                int hUsed = guestHintsUsed.TryGetValue(pair.Key, out int hu) ? hu : 0;
+                int hPaid = guestHintPaid.TryGetValue(pair.Key, out int hp) ? hp : 0;
+                var gq = QuestsFor(pair.Key);
+                byte[] draft = null;
+                if (guestDrafts.TryGetValue(pair.Key, out var gd) && gd.AnyOpen)
+                    gq.WithQuests(() => { draft = gd.Encode(); });
+                byte[] quests = gq.Encode();
                 int rackCap = hands.TryGetValue(pair.Key, out var h) ? h.Capacity : game.RackCapacity;
-                seat.Frame = Board.EncodeForGuest(shared, pair.Value.Select(Describe), reroll, draft, quests, rackCap);
+                seat.Frame = Board.EncodeForGuest(shared, pair.Value.Select(Describe), reroll, draft, quests, rackCap, hUsed, hPaid);
             }
     }
 
@@ -241,7 +296,8 @@ public sealed partial class Plugin
             if (command[0] != '@' && command[0] != '!')
             {
                 GameBindings.GcPrimaryUsed(game) = guestPrimaryUsed.TryGetValue(id, out bool pu) && pu;
-                QuestsFor(id).WithQuests(() => { ok = hand.Submit(game, command, true); });
+                WithPlayerTalents(id, () =>
+                    QuestsFor(id).WithQuests(() => { ok = hand.Submit(game, command, true); }));
                 guestPrimaryUsed[id] = GameBindings.GcPrimaryUsed(game);
                 if (ok) guestHintPaid[id] = 0;
                 return ok;
@@ -296,7 +352,7 @@ public sealed partial class Plugin
                 if (command == "!roll" || command.StartsWith("!roll,", StringComparison.Ordinal))
                 {
                     string held = command.Length > 5 ? command.Substring(6) : "";
-                    if (held.Length > 0 && !Room.CanHold(hand.Tiles, held)) return;
+                    if (held.Length > 0 && !Room.CanHold(hand.Tiles, held, LevelMods.Active.RerollsIncludeStaged)) return;
                     var rack = GameBindings.GcRack(game);
                     var staged = GameBindings.GcStaging(game);
                     GameBindings.GcRerollCost(game) = guestRerollCost.TryGetValue(id, out int rc) ? rc : 0;
@@ -310,7 +366,7 @@ public sealed partial class Plugin
                             rack.RemoveAt(idx);
                         }
                         if (!game.CanRerollRack) return;
-                        game.UIRerollRack();
+                        WithPlayerTalents(id, () => game.UIRerollRack());
                         guestRerollCost[id] = GameBindings.GcRerollCost(game);
                         ok = true;
                     }
@@ -490,7 +546,8 @@ public sealed partial class Plugin
             else if (Relics.DraftOpen) Reserve(Relics.Offer);
         }
         foreach (var kv in guestDrafts)
-            if (kv.Key != excludePlayerId && kv.Value.RelicOpen)
+            if (kv.Key != excludePlayerId && kv.Value.RelicOpen &&
+                lan?.Room.Seats.TryGetValue(kv.Key, out var s) == true && s.Connected)
                 Reserve(kv.Value.RelicOffer);
         bool prev = reservingOffers;
         reservingOffers = true;
@@ -641,22 +698,50 @@ public sealed partial class Plugin
         GameBindings.RelPriceFree.SetValue(null, (int)GameBindings.RelPriceFree.GetValue(null) - 1);
 
         int count = Math.Min(recipients.Count, available);
+        int succeeded = 0;
         for (int i = 0; i < count; i++)
         {
             int pid = recipients[i];
             if (pid == 1)
             {
                 hostPurchaseRelicCredits++;
-                if (!game.ChoiceModalOpen && !Relics.DraftOpen) OpenHostRelicDraft();
-                else hostQueuedRelics++;
+                if (!game.ChoiceModalOpen && !Relics.DraftOpen)
+                {
+                    OpenHostRelicDraft();
+                    if (Relics.DraftOpen) succeeded++;
+                }
+                else
+                {
+                    hostQueuedRelics++;
+                    succeeded++;
+                }
             }
             else
             {
                 var gd = DraftFor(pid);
                 gd.PurchaseRelicCredits++;
-                if (!gd.AnyOpen) OpenGuestRelicDraft(pid, gd);
-                else gd.QueuedRelics++;
+                if (!gd.AnyOpen)
+                {
+                    OpenGuestRelicDraft(pid, gd);
+                    if (gd.RelicOpen) succeeded++;
+                }
+                else
+                {
+                    gd.QueuedRelics++;
+                    succeeded++;
+                }
             }
+        }
+        if (succeeded == 0)
+        {
+            GameBindings.RelPriceFree.SetValue(null, (int)GameBindings.RelPriceFree.GetValue(null) + 1);
+            game.Store.Refund("ore", cost);
+            return false;
+        }
+        if (succeeded < count && count > 0)
+        {
+            int refund = (int)Math.Round(cost * (double)(count - succeeded) / count);
+            if (refund > 0) game.Store.Refund("ore", refund);
         }
         return true;
     }
@@ -745,7 +830,11 @@ public sealed partial class Plugin
             if (placed)
             {
                 owners[placed] = player;
-                if (placed.StatsId > 0) statsOwners[placed.StatsId] = player;
+                if (placed.StatsId > 0)
+                {
+                    statsOwners[placed.StatsId] = player;
+                    controlStatsOwners[placed.StatsId] = player;
+                }
             }
         }
         return true;

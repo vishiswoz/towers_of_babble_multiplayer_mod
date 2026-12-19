@@ -24,6 +24,8 @@ internal sealed class GuestRack
     readonly Random random;
     int cleverRefills;
     int lastHostCapacity;
+    int appliedUpgrades;
+    bool trackingUpgrades;
 
     public int Capacity => hand.Capacity;
     public string Tiles => new string(hand.Tiles.ToArray()).ToUpperInvariant();
@@ -82,12 +84,23 @@ internal sealed class GuestRack
         });
     }
 
-    public void SyncCapacity(GameController game)
+    public void SyncCapacity(GameController game, int rackUpgrades = -1, int step = 2)
     {
-        int delta = game.RackCapacity - lastHostCapacity;
-        if (delta <= 0) return;
+        int extra;
+        if (rackUpgrades >= 0)
+        {
+            trackingUpgrades = true;
+            if (rackUpgrades <= appliedUpgrades) return;
+            extra = (int)Math.Min((long)(rackUpgrades - appliedUpgrades) * step, 45 - hand.Capacity);
+            appliedUpgrades = rackUpgrades;
+        }
+        else
+        {
+            int delta = game.RackCapacity - lastHostCapacity;
+            if (delta <= 0) return;
+            extra = Math.Min(delta, 45 - hand.Capacity);
+        }
         lastHostCapacity = game.RackCapacity;
-        int extra = Math.Min(delta, 45 - hand.Capacity);
         if (extra <= 0) return;
         hand.Grow(extra);
         Draw(game, extra);
@@ -96,7 +109,8 @@ internal sealed class GuestRack
     public void NextRound(GameController game)
     {
         cleverRefills = 0;
-        SyncCapacity(game);
+        // Explicit upgrade counts are applied by the host's regular sync.
+        if (!trackingUpgrades) SyncCapacity(game);
         Draw(game, hand.Capacity - hand.Count);
     }
 

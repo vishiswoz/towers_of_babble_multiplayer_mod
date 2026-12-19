@@ -68,7 +68,11 @@ public sealed partial class Plugin
             GameBindings.GcPending(instance.game) != __0) return;
         s.Builds++;
         instance.owners[__result] = instance.actingPlayer;
-        if (__result.StatsId > 0) instance.statsOwners[__result.StatsId] = instance.actingPlayer;
+        if (__result.StatsId > 0)
+        {
+            instance.statsOwners[__result.StatsId] = instance.actingPlayer;
+            instance.controlStatsOwners[__result.StatsId] = instance.actingPlayer;
+        }
     }
     static void RecordMod(UnitDef __0, bool __result)
     {
