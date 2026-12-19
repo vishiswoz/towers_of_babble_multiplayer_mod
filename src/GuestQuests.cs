@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using HarmonyLib;
 using SticksAndStones.Sim;
 
 namespace SharedKingdom;
@@ -18,6 +19,8 @@ internal sealed class GuestQuests
     static readonly FieldInfo qMajorCompleted = GameBindings.Field(typeof(Quests), "<MajorCompleted>k__BackingField");
     static readonly FieldInfo qRewardRng = GameBindings.Field(typeof(Quests), "_rewardRng");
     static readonly FieldInfo qCompleted = GameBindings.Field(typeof(Quests), "Completed");
+    static readonly FieldInfo mwMembers = AccessTools.Field(typeof(MetaWords), "_membersThisPass");
+    static readonly MethodInfo mwSetLongest = AccessTools.Property(typeof(MetaWords), "LongestWord")?.GetSetMethod(true);
 
     internal static bool Swapping;
 
@@ -80,6 +83,47 @@ internal sealed class GuestQuests
             if (suppressEvents) qCompleted.SetValue(null, savedCompleted);
             hostSnapshot.PushToLive();
             Swapping = prevSwap;
+        }
+    }
+
+    public static int LongestMetaWordFor(int playerId, Dictionary<string, Building[]> membersByRun,
+        Func<Building, int> ownerOf)
+    {
+        if (membersByRun == null) return 0;
+        int longest = 0;
+        foreach (var members in membersByRun.Values)
+        {
+            if (members == null || members.Length <= longest) continue;
+            bool owned = true;
+            foreach (var b in members)
+            {
+                if (b == null || ownerOf(b) == playerId) continue;
+                owned = false;
+                break;
+            }
+            if (owned) longest = members.Length;
+        }
+        return longest;
+    }
+
+    // Native quest checks read both globals synchronously. Preserve the shared list identity.
+    public static void WithOwnerBoard(int playerId, Func<Building, int> ownerOf, Action action)
+    {
+        var all = Building.All;
+        var saved = new List<Building>(all);
+        int longest = MetaWords.LongestWord;
+        try
+        {
+            all.RemoveAll(b => b == null || ownerOf(b) != playerId);
+            var members = mwMembers?.GetValue(null) as Dictionary<string, Building[]>;
+            mwSetLongest?.Invoke(null, new object[] { LongestMetaWordFor(playerId, members, ownerOf) });
+            action();
+        }
+        finally
+        {
+            all.Clear();
+            all.AddRange(saved);
+            mwSetLongest?.Invoke(null, new object[] { longest });
         }
     }
 

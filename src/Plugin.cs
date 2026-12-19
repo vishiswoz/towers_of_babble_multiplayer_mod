@@ -13,7 +13,7 @@ using UnityEngine;
 
 namespace SharedKingdom;
 
-[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.9.3")]
+[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.9.4")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     static Plugin instance;

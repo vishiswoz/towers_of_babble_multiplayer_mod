@@ -33,11 +33,9 @@ public sealed partial class Plugin
         Before(typeof(Relics), "RerollOffer", nameof(OnRelicReroll));
         Before(typeof(Relics), "OpenBuyDraft", nameof(GuestOpenBuyDraft));
         GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(Quests), "TickLive"),
-            prefix: new HarmonyMethod(typeof(Plugin), nameof(Simulation)),
-            postfix: new HarmonyMethod(typeof(Plugin), nameof(SyncGuestQuestTick)));
+            prefix: new HarmonyMethod(typeof(Plugin), nameof(IsolateQuestTick)));
         GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(Quests), "OnBuildingDestroyed"),
-            prefix: new HarmonyMethod(typeof(Plugin), nameof(Simulation)),
-            postfix: new HarmonyMethod(typeof(Plugin), nameof(SyncGuestQuestDestroy)));
+            prefix: new HarmonyMethod(typeof(Plugin), nameof(RouteQuestDestroy)));
         GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(Quests), "OnNodeDepleted"),
             prefix: new HarmonyMethod(typeof(Plugin), nameof(Simulation)),
             postfix: new HarmonyMethod(typeof(Plugin), nameof(SyncGuestQuestDeplete)));
@@ -117,20 +115,51 @@ public sealed partial class Plugin
 
     static bool Simulation() => !Guest;
 
-    static void SyncGuestQuestTick(int __0, int __1, int __2)
+    int OwnerOf(Building b)
     {
-        var p = instance;
-        if (!p || Guest || GuestQuests.Swapping || p.lan?.Hosting != true || p.guestQuests.Count == 0) return;
-        foreach (var gq in p.guestQuests.Values)
-            gq.WithQuests(() => Quests.TickLive(__0, __1, __2));
+        if (!b) return 1;
+        if (owners.TryGetValue(b, out int owner)) return owner;
+        if (b.StatsId > 0)
+        {
+            if (controlStatsOwners.TryGetValue(b.StatsId, out int ctrl)) return ctrl;
+            if (statsOwners.TryGetValue(b.StatsId, out int orig)) return orig;
+        }
+        return 1;
     }
 
-    static void SyncGuestQuestDestroy(Building __0)
+    static bool IsolateQuestTick(int __0, int __1, int __2)
     {
+        if (Guest) return false;
         var p = instance;
-        if (!p || Guest || GuestQuests.Swapping || p.lan?.Hosting != true || p.guestQuests.Count == 0) return;
-        foreach (var gq in p.guestQuests.Values)
+        if (!p || GuestQuests.Swapping || p.lan?.Hosting != true || p.guestQuests.Count == 0) return true;
+        // Evaluate shared resource quests (HoldWood/Ore/Crystal) with team store totals,
+        // but isolate all board/building/meta-word quests strictly to each player's own buildings.
+        bool prevSwap = GuestQuests.Swapping;
+        GuestQuests.Swapping = true;
+        try
+        {
+            GuestQuests.WithOwnerBoard(1, p.OwnerOf, () => Quests.TickLive(__0, __1, __2));
+            foreach (var pair in p.guestQuests)
+            {
+                int pid = pair.Key;
+                pair.Value.WithQuests(() =>
+                    GuestQuests.WithOwnerBoard(pid, p.OwnerOf, () => Quests.TickLive(__0, __1, __2)));
+            }
+        }
+        finally { GuestQuests.Swapping = prevSwap; }
+        return false;
+    }
+
+    static bool RouteQuestDestroy(Building __0)
+    {
+        if (Guest) return false;
+        var p = instance;
+        if (!p || GuestQuests.Swapping || p.lan?.Hosting != true || p.guestQuests.Count == 0) return true;
+        int owner = p.OwnerOf(__0);
+        if (owner == 1) return true;
+        if (p.guestQuests.TryGetValue(owner, out var gq))
             gq.WithQuests(() => Quests.OnBuildingDestroyed(__0));
+        return false;
     }
 
     static void SyncGuestQuestDeplete()
