@@ -13,7 +13,7 @@ using UnityEngine;
 
 namespace SharedKingdom;
 
-[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.9.5")]
+[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.9.6")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     static Plugin instance;
@@ -127,7 +127,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             prefix: new HarmonyMethod(typeof(Plugin), nameof(LockPrices)));
         var pricePatch = new HarmonyMethod(typeof(Plugin), nameof(ScalePrice));
         foreach (var method in new[] { "UpgradeCost", "HarvestUpgCost", "OreBuffCost",
-            "CrystalBuffCost", "get_HintCost", "get_RackRerollCost" })
+            "CrystalBuffCost", "get_HintCost" })
             GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(GameController), method), postfix: pricePatch);
         GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(Relics), "get_NextBuyCost"), postfix: pricePatch);
         GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(GameController), "get_BuildLimit"),
@@ -138,9 +138,6 @@ public sealed partial class Plugin : BaseUnityPlugin
             postfix: new HarmonyMethod(typeof(Plugin), nameof(TeamCanBuyRackUpgrade)));
         GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(GameController), "BuyRackUpgrade"),
             prefix: new HarmonyMethod(typeof(Plugin), nameof(TeamBuyRackUpgrade)));
-        foreach (var method in new[] { "RerollRack", "get_CanRerollRack", "DrawRack" })
-            GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(GameController), method),
-                transpiler: new HarmonyMethod(typeof(Plugin), nameof(ReadRerollPrice)));
     }
 
     static void LockPrices(GameController __instance)
@@ -229,23 +226,6 @@ public sealed partial class Plugin : BaseUnityPlugin
         __result = Relics.ActiveList.Count + pending >= 15 * players ||
             (instance && instance.lan?.Hosting == true && Relics.PoolCount <= pending);
         return false;
-    }
-
-    // RerollRack reads the field for payment, then again to grow the next base price.
-    // Only scale the payment read. UI reads use the same final price.
-    static IEnumerable<CodeInstruction> ReadRerollPrice(IEnumerable<CodeInstruction> instructions,
-        MethodBase __originalMethod)
-    {
-        var field = AccessTools.Field(typeof(GameController), "_rerollCost");
-        var scale = AccessTools.Method(typeof(Plugin), nameof(Price));
-        bool paid = false;
-        foreach (var instruction in instructions)
-        {
-            yield return instruction;
-            if (paid || instruction.opcode != OpCodes.Ldfld || !Equals(instruction.operand, field)) continue;
-            yield return new CodeInstruction(OpCodes.Call, scale);
-            paid = __originalMethod.Name == "RerollRack";
-        }
     }
 
     static bool AllowWave(WaveManager __instance)
