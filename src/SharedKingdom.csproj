@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net472</TargetFramework>
     <LangVersion>latest</LangVersion>
-    <Version>0.9.2</Version>
+    <Version>0.9.3</Version>
     <GameDir Condition="'$(GameDir)'=='' and Exists('E:\SteamLibrary\steamapps\common\Towers of Babble')">E:\SteamLibrary\steamapps\common\Towers of Babble</GameDir>
     <GameDir Condition="'$(GameDir)'==''">C:\Program Files (x86)\Steam\steamapps\common\Towers of Babble</GameDir>
     <Managed>$(GameDir)\TowersOfBabble_Data\Managed</Managed>

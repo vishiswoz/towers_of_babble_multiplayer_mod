@@ -29,6 +29,7 @@ public sealed partial class Plugin
     readonly Dictionary<int, int> guestRerollCost = new Dictionary<int, int>();
     readonly Dictionary<int, int> guestHintsUsed = new Dictionary<int, int>();
     readonly Dictionary<int, int> guestHintPaid = new Dictionary<int, int>();
+    readonly Dictionary<int, bool> guestHintActive = new Dictionary<int, bool>();
     readonly Dictionary<int, bool> guestPrimaryUsed = new Dictionary<int, bool>();
     readonly Dictionary<int, GuestDraft> guestDrafts = new Dictionary<int, GuestDraft>();
     readonly Dictionary<int, GuestQuests> guestQuests = new Dictionary<int, GuestQuests>();
@@ -48,7 +49,7 @@ public sealed partial class Plugin
         replicas.Clear(); replicaIds.Clear(); actors.Clear(); enemyMotion.Clear();
         shots.Clear(); inspected.Clear();
         stock.Clear(); signatures.Clear();
-        guestRerollCost.Clear(); guestHintsUsed.Clear(); guestHintPaid.Clear(); guestPrimaryUsed.Clear();
+        guestRerollCost.Clear(); guestHintsUsed.Clear(); guestHintPaid.Clear(); guestHintActive.Clear(); guestPrimaryUsed.Clear();
         guestDrafts.Clear(); guestQuests.Clear();
         questClaimOwner = 1;
         hostQueuedRelics = hostPurchaseRelicCredits = 0;
@@ -57,7 +58,7 @@ public sealed partial class Plugin
         lastFrameSeq = 0;
         lastFrameTime = 0f;
         frameInterval = 0.066f;
-        pendingGuestHint = false;
+        pendingGuestHint = pendingHintRefund = false;
         waveTimerEnd = default;
         waveTimerBy = 0;
         lastFrame = null;
@@ -154,6 +155,7 @@ public sealed partial class Plugin
         guestRerollCost.Remove(seatId);
         guestHintsUsed.Remove(seatId);
         guestHintPaid.Remove(seatId);
+        guestHintActive.Remove(seatId);
         guestPrimaryUsed.Remove(seatId);
         lan.Room.ReleaseSeat(seatId);
         int newPlayers = Math.Max(1, lan.Room.Seats.Count);
@@ -319,7 +321,7 @@ public sealed partial class Plugin
                     QuestsFor(id).WithQuests(() =>
                         DraftFor(id).WithDraft(game, () => { ok = hand.Submit(game, command, true); })));
                 guestPrimaryUsed[id] = GameBindings.GcPrimaryUsed(game);
-                if (ok) guestHintPaid[id] = 0;
+                if (ok) { guestHintPaid[id] = 0; guestHintActive[id] = false; }
                 return ok;
             }
             if (command == "!hint")
@@ -332,14 +334,18 @@ public sealed partial class Plugin
                 if (cost > 0 && !game.Store.Take("crystal", cost)) return false;
                 guestHintsUsed[id] = used + 1;
                 guestHintPaid[id] = cost;
+                guestHintActive[id] = true;
                 return true;
             }
             if (command == "!hint_refund")
             {
-                if (guestHintPaid.TryGetValue(id, out int paid) && paid > 0)
+                bool active = guestHintActive.TryGetValue(id, out bool a) && a;
+                int paid = guestHintPaid.TryGetValue(id, out int p) ? p : 0;
+                if (active || paid > 0)
                 {
-                    game.Store.Refund("crystal", paid);
+                    if (paid > 0) game.Store.Refund("crystal", paid);
                     guestHintPaid[id] = 0;
+                    guestHintActive[id] = false;
                     if (guestHintsUsed.TryGetValue(id, out int u) && u > 0)
                         guestHintsUsed[id] = u - 1;
                     return true;
@@ -385,10 +391,13 @@ public sealed partial class Plugin
                             staged.Add(rack.Tiles[idx]);
                             rack.RemoveAt(idx);
                         }
-                        if (!game.CanRerollRack) return;
-                        WithPlayerTalents(id, () => DraftFor(id).WithDraft(game, () => game.UIRerollRack()));
-                        guestRerollCost[id] = GameBindings.GcRerollCost(game);
-                        ok = true;
+                        WithPlayerTalents(id, () => DraftFor(id).WithDraft(game, () =>
+                        {
+                            if (!game.CanRerollRack) return;
+                            game.UIRerollRack();
+                            guestRerollCost[id] = GameBindings.GcRerollCost(game);
+                            ok = true;
+                        }));
                     }
                     finally
                     {

@@ -126,6 +126,8 @@ public sealed partial class Plugin
         var p = instance;
         if (!p || !p.pricedLevel || !LevelContext.InLevel || p.prices == null) return;
         p.guestPrimaryUsed.Clear();
+        p.guestHintActive.Clear();
+        p.guestHintPaid.Clear();
         int growth = Math.Max(1, LevelMods.Active.RerollCostGrowth);
         foreach (int id in p.guestRerollCost.Keys.ToArray())
             p.guestRerollCost[id] = Math.Max(0, p.guestRerollCost[id] / growth);

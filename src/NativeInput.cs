@@ -73,7 +73,9 @@ public sealed partial class Plugin
         Before(gc, "UIBuyRelic", nameof(BuyRelic));
         Before(gc, "UIClaimQuest", nameof(ClaimQuest));
         Before(gc, "UIHint", nameof(GuestHint));
-        Before(gc, "CloseHint", nameof(GuestCloseHint));
+        GameBindings.TryPatch(patches, Logger, AccessTools.Method(gc, "CloseHint"),
+            prefix: new HarmonyMethod(typeof(Plugin), nameof(GuestCloseHint)),
+            postfix: new HarmonyMethod(typeof(Plugin), nameof(AfterCloseHint)));
         Before(gc, "ApplyCard", nameof(GuestCardPick));
         Before(gc, "RerollCard", nameof(GuestCardReroll));
         Before(gc, "LetterDraftTake", nameof(GuestLetterPick));
@@ -311,10 +313,19 @@ public sealed partial class Plugin
 
     static bool GuestCloseHint(GameController __instance)
     {
-        if (!Guest) return true;
-        if (__instance.HintCancellable && GameBindings.GcHintPaid(__instance) > 0)
-            return instance.SendAction("!hint_refund");
+        if (!Guest || instance.applying) return true;
+        if (__instance.HintCancellable)
+        {
+            if (!instance.SendAction("!hint_refund"))
+                instance.pendingHintRefund = true;
+        }
         return true;
+    }
+
+    static void AfterCloseHint()
+    {
+        if (!Guest && instance && instance.lan?.Hosting == true)
+            instance.nextBroadcast = 0;
     }
 
     static bool OnRelicPick(int __0, ref bool __state)
@@ -446,7 +457,13 @@ public sealed partial class Plugin
             {
                 p.autoPick = word;
                 GameBindings.GcHintPaid(__instance) = 0;
-                if (__instance.HintOpen) __instance.CloseHint();
+                if (__instance.HintOpen)
+                {
+                    bool prevApplying = p.applying;
+                    p.applying = true;
+                    try { __instance.CloseHint(); }
+                    finally { p.applying = prevApplying; }
+                }
                 GameBindings.GcReturnStaging(__instance);
             }
         }

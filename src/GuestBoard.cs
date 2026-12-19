@@ -14,7 +14,7 @@ namespace SharedKingdom;
 
 public sealed partial class Plugin
 {
-    bool guestScene, applying, pendingGuestHint, openingApprovedHint;
+    bool guestScene, applying, pendingGuestHint, pendingHintRefund, openingApprovedHint;
     Board lastFrame;
     int lastFrameSeq;
     float lastFrameTime, frameInterval = 0.066f;
@@ -126,6 +126,7 @@ public sealed partial class Plugin
                 if (GameBindings.GcMoving(game)) GameBindings.GcCancelMove(game);
                 GameBindings.GcReturnStaging(game);
                 GameBindings.GcHintPaid(game) = 0;
+                pendingHintRefund = false;
                 if (game.HintOpen) game.CloseHint();
             }
             WaveState.Current = room.Prep ? WaveState.Phase.Prep : WaveState.Phase.Combat;
@@ -181,6 +182,9 @@ public sealed partial class Plugin
                     // Restore pre-debit crystals so native UIHint's CanHint check passes even on the last crystals.
                     amounts["crystal"] = b.Crystal + b.HintPaid;
                     game.UIHint();
+                    // If RackHint found 0 spellable words (HintCancellable == false), refund the host charge immediately.
+                    if (game.HintOpen && !game.HintCancellable)
+                        pendingHintRefund = true;
                 }
                 finally
                 {
@@ -189,6 +193,10 @@ public sealed partial class Plugin
                     GameBindings.GcHintPaid(game) = b.HintPaid;
                     amounts["crystal"] = b.Crystal;
                 }
+            }
+            if (pendingHintRefund && room.Prep && waiting < 0 && me.Pending == "")
+            {
+                if (SendAction("!hint_refund")) pendingHintRefund = false;
             }
             lastFrame = b;
             BindProgress(b);
