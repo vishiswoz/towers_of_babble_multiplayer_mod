@@ -258,8 +258,9 @@ internal sealed class Lan : IDisposable
     }
 
     public void ConfirmSave(RunAwards a) => Send($"saved|{a.Run}|{a.Points}");
-    public void Pick(string[] words, string[] mastered = null) =>
-        Send($"pick|{Room.Selection}|" + (words == null ? "-" : string.Join(",", words)) + "|" + string.Join(",", mastered ?? Array.Empty<string>()));
+    public void Pick(string[] words, string[] mastered = null, string talents = null) =>
+        Send($"pick|{Room.Selection}|" + (words == null ? "-" : string.Join(",", words)) + "|" + string.Join(",", mastered ?? Array.Empty<string>()) +
+            (string.IsNullOrEmpty(talents) ? "" : "|" + talents));
     public void ConfirmLoaded(int run) => Send("loaded|" + run);
 
     public string Pointer { get; set; } = ".";

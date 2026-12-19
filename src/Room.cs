@@ -16,6 +16,8 @@ internal sealed class Seat
     public string[] Mastery = Array.Empty<string>();
     public string[] RunMastery = Array.Empty<string>();
     public string[] RunLoadout;
+    public PlayerTalents Talents = PlayerTalents.Empty;
+    public PlayerTalents RunTalents = PlayerTalents.Empty;
     public static string CleanName(string name)
     {
         if (string.IsNullOrWhiteSpace(name)) return "";
@@ -65,6 +67,7 @@ internal sealed class Room
             seat.Picked=false;
             seat.Mastery=Array.Empty<string>();
             seat.Loadout=Array.Empty<string>();
+            seat.Talents=PlayerTalents.Empty;
         }
     }
 
@@ -75,6 +78,7 @@ internal sealed class Room
             {
                 pair.Value.RunLoadout=pair.Value.Loadout;
                 pair.Value.RunMastery=pair.Value.Mastery;
+                pair.Value.RunTalents=pair.Value.Talents;
             }
     }
 
@@ -225,12 +229,13 @@ internal sealed class Room
         var p = message.Split('|');
         if(p[0]=="pick")
         {
-            if(id==1 || Locked || Level!="" || Preview=="" || p.Length!=4 || p[1]!=Selection.ToString()) return;
+            if(id==1 || Locked || Level!="" || Preview=="" || (p.Length!=4 && p.Length!=5) || p[1]!=Selection.ToString()) return;
             sender.Feedback="";
             if(p[2]=="-")
             {
                 sender.Picked=false;
                 sender.Loadout=sender.Mastery=Array.Empty<string>();
+                sender.Talents=PlayerTalents.Empty;
                 return;
             }
             if(sender.Picked) return;
@@ -244,8 +249,11 @@ internal sealed class Room
             var mastered=p[3]=="" ? Array.Empty<string>() : p[3].Split(',');
             if(mastered.Length>words.Length || mastered.Distinct().Count()!=mastered.Length ||
                 mastered.Any(w=>!words.Contains(w))) return;
+            PlayerTalents parsedTalents=PlayerTalents.Empty;
+            if(p.Length==5 && !PlayerTalents.TryParse(p[4],out parsedTalents)) return;
             sender.Mastery=mastered;
             sender.Loadout=words;
+            sender.Talents=parsedTalents;
             sender.Picked=true;
             return;
         }

@@ -516,6 +516,57 @@ for (int i = 0; i < 45; i++)
 burstHost.Tick();
 Check(burstHost.Room.Seats[2].Connected && burstHost.Room.Team.Pointers[2].X == 44, "TCP handles >32 burst messages without disconnect");
 
+// Per-player talents: encoding, validation, starting resource summation, rack delta, and board roundtrip.
+var p1Talents = new PlayerTalents(new[] { 0, 1, 0, 0, 0, 1, 0, 1 }, new[] { 3, 2, 5, 4, 1, 2, 5 });
+var p2Talents = new PlayerTalents(new[] { 1, 1, 1, 1, 1, 0, 1, 0 }, new[] { 0, 0, 0, 0, 0, 0, 0 });
+Check(p1Talents.StartOre == 50 && p2Talents.StartOre == 50 && p1Talents.RackBonus == 4 && p2Talents.RackBonus == 0,
+    "individual talent getters match picks");
+var sumBothOre = PlayerTalents.SumStartingResources(new[] { p1Talents, p2Talents });
+Check(sumBothOre.wood == 0 && sumBothOre.ore == 100 && sumBothOre.crystal == 0,
+    "two players choosing 50 ore start with 100 ore");
+var p3Wood = new PlayerTalents(new[] { -1, 0, -1, -1, -1, -1, -1, -1 }, null);
+var p4Crystal = new PlayerTalents(new[] { -1, 2, -1, -1, -1, -1, -1, -1 }, null);
+var sumMixed = PlayerTalents.SumStartingResources(new[] { p1Talents, p2Talents, p3Wood, p4Crystal });
+Check(sumMixed.wood == 75 && sumMixed.ore == 100 && sumMixed.crystal == 25,
+    "four players sum all row 1 starting resources");
+Check(PlayerTalents.TryParse(p1Talents.Encode(), out var parsedP1) &&
+    parsedP1.Encode() == p1Talents.Encode() && parsedP1.HintDiscountPct == 0.60f && parsedP1.PoisonPct == 0.25f,
+    "player talents encode and parse roundtrip");
+foreach (string badTalents in new[] { "0,3,0,0,0,0,0,0;0,0,0,0,0,0,0", "0,1,0,0,0,0,0,0;6,0,0,0,0,0,0", "bad", "0,1;0,0" })
+    Check(!PlayerTalents.TryParse(badTalents, out _), "reject invalid talents " + badTalents);
+
+var talentRoom = new Room { ValidStarter = w => w == "AXE" };
+talentRoom.Select("CASTLE");
+talentRoom.Join("steam:111");
+talentRoom.Command(2, $"pick|{talentRoom.Selection}|AXE||0,3,0,0,0,0,0,0;0,0,0,0,0,0,0");
+Check(!talentRoom.Seats[2].Picked, "reject guest pick with invalid talents");
+talentRoom.Command(2, $"pick|{talentRoom.Selection}|AXE||{p1Talents.Encode()}");
+Check(talentRoom.Seats[2].Picked && talentRoom.Seats[2].Talents.StartOre == 50 && talentRoom.Seats[2].Talents.RackBonus == 4,
+    "accept guest pick with valid talents");
+talentRoom.FreezeLoadouts();
+Check(talentRoom.Seats[2].RunTalents.Encode() == p1Talents.Encode(), "freeze guest talents for run");
+
+var fakeGame = new SticksAndStones.Game.GameController();
+var guestWithBonus = new GuestRack(fakeGame, 123, 2, rackBonusDelta: 4);
+var guestWithoutBonus = new GuestRack(fakeGame, 123, 3, rackBonusDelta: -2);
+Check(guestWithBonus.Capacity == 10 && guestWithBonus.Tiles.Length == 10 &&
+      guestWithoutBonus.Capacity == 4 && guestWithoutBonus.Tiles.Length == 4,
+    "guest racks respect individual RackBonus delta");
+fakeGame.Grow();
+guestWithBonus.SyncCapacity(fakeGame);
+guestWithoutBonus.SyncCapacity(fakeGame);
+Check(guestWithBonus.Capacity == 12 && guestWithoutBonus.Capacity == 6,
+    "rack upgrade grows each guest by upgrade step without equalizing to host");
+
+var talentBoard = new Board { Run = 1, Players = 2, RackCapacity = 14 };
+talentBoard.SeatTalents[1] = p1Talents;
+talentBoard.SeatTalents[2] = p2Talents;
+var decodedGuestBoard = Board.Decode(Board.EncodeForGuest(talentBoard.EncodeShared(), Array.Empty<ItemState>(), rackCapacity: 10));
+Check(decodedGuestBoard.RackCapacity == 10 &&
+      decodedGuestBoard.SeatTalents[1].Encode() == p1Talents.Encode() &&
+      decodedGuestBoard.SeatTalents[2].Encode() == p2Talents.Encode(),
+    "board roundtrips per-seat talents and per-guest rack capacity");
+
 sealed class TestProgress : IProgressSink
 {
     public int Words,Points,Clears,TotalKills,Extra;

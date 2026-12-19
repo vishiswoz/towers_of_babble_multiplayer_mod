@@ -49,7 +49,7 @@ public sealed partial class Plugin
                 var words=Enumerable.Range(0,__instance.OpenSlots).Select(i=>__instance.LoadoutAt(i))
                     .Where(w=>!string.IsNullOrEmpty(w)).Select(w=>w.ToUpperInvariant()).ToArray();
                 p.submittingUntil=Time.realtimeSinceStartup+3;
-                p.lan.Pick(words,words.Where(WordMastery.IsMastered).ToArray());
+                p.lan.Pick(words,words.Where(WordMastery.IsMastered).ToArray(),CaptureLocalTalents().Encode());
                 p.Logger.LogInfo($"P{p.lan.Me} submitted {words.Length} starters for {room.Preview}.");
             }
             return false;

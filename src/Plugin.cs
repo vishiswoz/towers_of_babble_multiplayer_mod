@@ -13,7 +13,7 @@ using UnityEngine;
 
 namespace SharedKingdom;
 
-[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.8.4")]
+[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.8.5")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     static Plugin instance;
@@ -114,6 +114,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         instance = this;
         PatchLobby();
         PatchCoop();
+        PatchTalents();
         PatchProgress();
         PatchTeamPlay();
         GameBindings.TryPatch(patches, Logger, AccessTools.Method(typeof(VoidScreenUI), "Start"),

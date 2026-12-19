@@ -42,6 +42,7 @@ public sealed partial class Plugin
     void ResetWorld()
     {
         bags.Clear(); basics.Clear(); ids.Clear(); owners.Clear(); statsOwners.Clear();
+        guestSeatTalents.Clear();
         replicas.Clear(); replicaIds.Clear(); actors.Clear(); enemyMotion.Clear();
         shots.Clear(); inspected.Clear();
         stock.Clear(); signatures.Clear();
@@ -200,6 +201,8 @@ public sealed partial class Plugin
         }
         bld.Shots.AddRange(shots);
         shots.Clear();
+        foreach (var pair in lan.Room.Seats)
+            bld.SeatTalents[pair.Key] = pair.Key == 1 ? (pair.Value.RunTalents ?? CaptureLocalTalents()) : (pair.Value.RunTalents ?? PlayerTalents.Empty);
 
         byte[] shared = bld.EncodeShared();
         foreach (var pair in bags)
@@ -208,7 +211,8 @@ public sealed partial class Plugin
                 int reroll = guestRerollCost.TryGetValue(pair.Key, out int rc) ? rc : 0;
                 byte[] draft = guestDrafts.TryGetValue(pair.Key, out var gd) ? gd.Encode() : null;
                 byte[] quests = QuestsFor(pair.Key).Encode();
-                seat.Frame = Board.EncodeForGuest(shared, pair.Value.Select(Describe), reroll, draft, quests);
+                int rackCap = hands.TryGetValue(pair.Key, out var h) ? h.Capacity : game.RackCapacity;
+                seat.Frame = Board.EncodeForGuest(shared, pair.Value.Select(Describe), reroll, draft, quests, rackCap);
             }
     }
 
@@ -246,7 +250,9 @@ public sealed partial class Plugin
             {
                 int used = guestHintsUsed.TryGetValue(id, out int u) ? u : 0;
                 if (used >= RackHint.Costs.Length) return false;
-                int cost = Price(RackHint.Costs[used]);
+                var gt = TalentsForPlayer(id);
+                float discount = gt != null ? gt.HintDiscountPct : CommunalTalents.HintDiscountPct;
+                int cost = Price(Mathf.RoundToInt(RackHint.Costs[used] * (1f - discount)));
                 if (cost > 0 && !game.Store.Take("crystal", cost)) return false;
                 guestHintsUsed[id] = used + 1;
                 guestHintPaid[id] = cost;
@@ -280,8 +286,9 @@ public sealed partial class Plugin
                 return TryTeamBuyRelic(id);
             if (IsDraftCommand(command))
             {
-                QuestsFor(id).WithQuests(() =>
-                    DraftFor(id).WithDraft(game, () => { ok = ApplyDraftCommand(id, command); }));
+                WithPlayerTalents(id, () =>
+                    QuestsFor(id).WithQuests(() =>
+                        DraftFor(id).WithDraft(game, () => { ok = ApplyDraftCommand(id, command); })));
                 return ok;
             }
             hand.WithHand(game, () =>
@@ -314,7 +321,7 @@ public sealed partial class Plugin
                     }
                 }
                 else if (BuildAction.Parse(command, out var action))
-                    ok = ApplyAction(id, inventory, action, saved[2] as Building);
+                    WithPlayerTalents(id, () => { ok = ApplyAction(id, inventory, action, saved[2] as Building); });
             });
             return ok;
         }

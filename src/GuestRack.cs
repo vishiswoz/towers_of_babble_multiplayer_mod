@@ -23,15 +23,20 @@ internal sealed class GuestRack
     readonly Rack hand;
     readonly Random random;
     int cleverRefills;
+    int lastHostCapacity;
 
+    public int Capacity => hand.Capacity;
     public string Tiles => new string(hand.Tiles.ToArray()).ToUpperInvariant();
     public static bool Submitting { get; private set; }
 
-    public GuestRack(GameController game, int seed, int id)
+    public GuestRack(GameController game, int seed, int id, int rackBonusDelta = 0)
     {
-        hand = new Rack(game.RackCapacity);
+        int cap = Math.Min(45, Math.Max(1, game.RackCapacity + rackBonusDelta));
+        int startCount = Math.Min(cap, Math.Max(1, game.RackTiles.Count + rackBonusDelta));
+        hand = new Rack(cap);
+        lastHostCapacity = game.RackCapacity;
         random = new Random(unchecked(seed ^ (id * 1000003) ^ 0x534B));
-        Draw(game, game.RackTiles.Count);
+        Draw(game, startCount);
     }
 
     // Never yield while a guest is bound. In particular, a rejected word must
@@ -79,7 +84,10 @@ internal sealed class GuestRack
 
     public void SyncCapacity(GameController game)
     {
-        int extra = game.RackCapacity - hand.Capacity;
+        int delta = game.RackCapacity - lastHostCapacity;
+        if (delta <= 0) return;
+        lastHostCapacity = game.RackCapacity;
+        int extra = Math.Min(delta, 45 - hand.Capacity);
         if (extra <= 0) return;
         hand.Grow(extra);
         Draw(game, extra);

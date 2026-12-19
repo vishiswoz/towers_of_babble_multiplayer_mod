@@ -70,13 +70,19 @@ public sealed partial class Plugin
         var inventory = GameBindings.GcInventory(__instance);
         var hostStock = inventory.ToArray();
         var hostLoadout = LevelContext.Loadout.ToArray();
+        int hostRackBonus = Talents.RackBonus;
+        p.lan.Room.Seats[1].RunTalents = CaptureLocalTalents();
         try
         {
             foreach (var pair in p.lan.Room.Seats)
             {
                 int id = pair.Key;
                 if (id == 1) continue;
-                p.hands[id] = new GuestRack(__instance, LevelContext.Seed, id);
+                var gt = pair.Value.RunTalents ?? PlayerTalents.Empty;
+                if (gt.StartWood > 0) __instance.Store.Add("wood", gt.StartWood);
+                if (gt.StartOre > 0) __instance.Store.Add("ore", gt.StartOre);
+                if (gt.StartCrystal > 0) __instance.Store.Add("crystal", gt.StartCrystal);
+                p.hands[id] = new GuestRack(__instance, LevelContext.Seed, id, gt.RackBonus - hostRackBonus);
                 p.QuestsFor(id);
                 p.DraftFor(id);
                 // Reuse native starter restrictions, mastery and fallback unit
@@ -87,7 +93,7 @@ public sealed partial class Plugin
                 if (Read<bool>(__instance, "startWithBasics")) Call(__instance, "GiveStartingUnits");
                 WithMastery(pair.Value.RunMastery, () => Call(__instance, "GiveLoadoutUnits"));
                 p.bags[id] = new List<UnitDef>(inventory);
-                p.Logger.LogInfo($"Dealt P{id} rack and {inventory.Count} starters for {LevelContext.SeedWord}.");
+                p.Logger.LogInfo($"Dealt P{id} rack (cap {p.hands[id].Capacity}) and {inventory.Count} starters for {LevelContext.SeedWord}.");
             }
         }
         finally

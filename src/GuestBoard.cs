@@ -153,6 +153,8 @@ public sealed partial class Plugin
                 }
             }
             SyncInventory(b);
+            guestSeatTalents.Clear();
+            foreach (var pair in b.SeatTalents) guestSeatTalents[pair.Key] = pair.Value;
             SyncStructures(b);
             var chrome = GameBindings.GcActionChrome(game);
             if (chrome != null && GameBindings.ChromeBound(chrome))

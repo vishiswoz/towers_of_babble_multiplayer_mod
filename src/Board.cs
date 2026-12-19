@@ -110,6 +110,7 @@ internal sealed class Board
     public readonly List<Mob> Enemies = new List<Mob>();
     public readonly Dictionary<int,int> Deposits = new Dictionary<int,int>();
     public readonly Dictionary<char,(string key,float value,int tier)> Letters = new Dictionary<char,(string,float,int)>();
+    public readonly Dictionary<int, PlayerTalents> SeatTalents = new Dictionary<int, PlayerTalents>();
 
     internal static float Number(BinaryReader r)
     {
@@ -151,11 +152,17 @@ internal sealed class Board
         {
             w.Write(e.Id); w.Write(e.Kind); w.Write(e.X); w.Write(e.Y); w.Write(e.Health); w.Write(e.Max); Block(w, e.Effects);
         }
+        w.Write(SeatTalents.Count);
+        foreach (var pair in SeatTalents)
+        {
+            w.Write(pair.Key);
+            (pair.Value ?? PlayerTalents.Empty).WriteBinary(w);
+        }
         w.Flush();
         return stream.ToArray();
     }
 
-    public static string EncodeForGuest(byte[] shared, IEnumerable<ItemState> personal, int reroll = 0, byte[] draft = null, byte[] quests = null)
+    public static string EncodeForGuest(byte[] shared, IEnumerable<ItemState> personal, int reroll = 0, byte[] draft = null, byte[] quests = null, int rackCapacity = -1)
     {
         using var stream = new MemoryStream(shared.Length + (draft?.Length ?? 0) + (quests?.Length ?? 0) + 256);
         using var w = new BinaryWriter(stream, Encoding.UTF8, true);
@@ -163,13 +170,14 @@ internal sealed class Board
         w.Write(reroll);
         Block(w, draft);
         Block(w, quests);
+        w.Write(rackCapacity);
         foreach (var item in personal) { w.Write(true); item.Write(w); }
         w.Write(false);
         w.Flush();
         return Convert.ToBase64String(stream.GetBuffer(), 0, (int)stream.Length);
     }
 
-    public string Encode(IEnumerable<ItemState> personal) => EncodeForGuest(EncodeShared(), personal, Reroll, Draft, Quests);
+    public string Encode(IEnumerable<ItemState> personal) => EncodeForGuest(EncodeShared(), personal, Reroll, Draft, Quests, RackCapacity);
 
     internal static void WriteStats(BinaryWriter w, Dictionary<string,float> stats)
     {
@@ -227,9 +235,20 @@ internal sealed class Board
         for (int k = Count(r,16384); k > 0; k--)
             b.Enemies.Add(new Mob { Id = r.ReadInt32(), Kind = r.ReadInt32(), X = Number(r), Y = Number(r),
                 Health = Number(r), Max = Number(r), Effects=Block(r) });
+        for (int k = Count(r, Room.MaxPlayers); k > 0; k--)
+        {
+            int seatId = Count(r, Room.MaxPlayers);
+            b.SeatTalents[seatId] = PlayerTalents.ReadBinary(r);
+        }
         b.Reroll = r.ReadInt32();
         b.Draft = Block(r, 65536);
         b.Quests = Block(r, 65536);
+        int personalRackCap = r.ReadInt32();
+        if (personalRackCap >= 0)
+        {
+            if (personalRackCap > 45) throw new InvalidDataException();
+            b.RackCapacity = personalRackCap;
+        }
         while (r.ReadBoolean())
         {
             if (b.Hand.Count >= 1024) throw new InvalidDataException();
