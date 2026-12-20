@@ -13,7 +13,7 @@ using UnityEngine;
 
 namespace SharedKingdom;
 
-[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.9.9")]
+[BepInPlugin("sharedkingdom.coop", "Shared Kingdom", "0.9.10")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     static Plugin instance;
@@ -107,13 +107,18 @@ public sealed partial class Plugin : BaseUnityPlugin
             var textProp = comp.GetType().GetProperty("text");
             if (textProp == null || textProp.PropertyType != typeof(string)) continue;
             string txt = textProp.GetValue(comp) as string;
-            if (txt != null && string.Equals(txt.Trim(), "VOID", StringComparison.OrdinalIgnoreCase))
+            if (txt != null)
             {
-                instance.voidTitle = comp.GetComponent<RectTransform>();
-                instance.voidTitleText = comp;
-                if (!instance.canvas && instance.voidTitle)
-                    instance.canvas = instance.voidTitle.GetComponentInParent<Canvas>();
-                break;
+                string trimmed = txt.Trim();
+                if (string.Equals(trimmed, "THE VOID", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(trimmed, "VOID", StringComparison.OrdinalIgnoreCase))
+                {
+                    instance.voidTitle = comp.GetComponent<RectTransform>();
+                    instance.voidTitleText = comp;
+                    if (!instance.canvas && instance.voidTitle)
+                        instance.canvas = instance.voidTitle.GetComponentInParent<Canvas>();
+                    break;
+                }
             }
         }
     }
@@ -121,7 +126,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     Rect LauncherRect(float width, float height)
     {
         if (LevelContext.InLevel) return new Rect(14, 48, 140, 34);
-        const float btnW = 196f, btnH = 36f;
+        const float btnW = 240f, btnH = 36f;
         if (voidTitle && canvas)
         {
             var camera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
@@ -146,11 +151,12 @@ public sealed partial class Plugin : BaseUnityPlugin
                 var botRight = RectTransformUtility.WorldToScreenPoint(camera, corners[3]);
                 anchorScreen = new Vector2(topRight.x, (topRight.y + botRight.y) * 0.5f);
             }
-            float x = Mathf.Clamp(anchorScreen.x * ratio + 18f, 12f, Math.Max(12f, width - btnW - 12f));
-            float y = Mathf.Clamp(height - anchorScreen.y * ratio - btnH * 0.5f, 8f, Math.Max(8f, height - btnH - 8f));
+            // Clear the diagonal banner right of "THE VOID" inside the black header band above the Word Tower.
+            float x = Mathf.Clamp(Mathf.Max(anchorScreen.x * ratio + 48f, width * (796f / 1920f)), 12f, Math.Max(12f, width - btnW - 12f));
+            float y = Mathf.Clamp(height - anchorScreen.y * ratio - btnH * 0.5f, 48f, Math.Max(48f, height - btnH - 8f));
             return new Rect(x, y, btnW, btnH);
         }
-        return new Rect(210f, 18f, btnW, btnH);
+        return new Rect(width * (796f / 1920f), height * (52f / 1080f), btnW, btnH);
     }
 
     void Awake()
